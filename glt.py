@@ -13419,6 +13419,43 @@ class GboardPatcher:
         return bytes(out)
 
     @staticmethod
+    def _find_apktool_jar() -> Optional[Path]:
+        """Locates apktool.jar via APKTOOL_JAR env var, sys.prefix, apktool on PATH, or standard paths."""
+        env_jar = os.environ.get("APKTOOL_JAR")
+        if env_jar:
+            p = Path(env_jar).expanduser()
+            return p if p.is_file() else None
+        candidates: List[Path] = [
+            Path(sys.prefix) / "share" / "apktool" / "apktool.jar",
+            Path(sys.prefix) / "share" / "java" / "apktool.jar",
+        ]
+        which_apktool = shutil.which("apktool")
+        if which_apktool:
+            bin_path = Path(which_apktool).resolve()
+            candidates.extend([
+                bin_path.parent / "apktool.jar",
+                bin_path.parent.parent / "share" / "apktool" / "apktool.jar",
+                bin_path.parent.parent / "share" / "java" / "apktool.jar",
+                bin_path.parent.parent / "libexec" / "apktool.jar",
+            ])
+            try:
+                wrapper_text = bin_path.read_text(encoding="utf-8", errors="ignore")
+                for m in re.finditer(r"['\"]?(/[^\s'\"]*apktool[^\s'\"]*\.jar)['\"]?", wrapper_text):
+                    candidates.append(Path(m.group(1)))
+            except OSError:
+                pass
+        candidates.extend([
+            Path("/usr/share/apktool/apktool.jar"),
+            Path("/usr/local/share/apktool/apktool.jar"),
+            Path("/usr/share/java/apktool.jar"),
+            Path("/opt/homebrew/share/apktool/apktool.jar"),
+        ])
+        for p in candidates:
+            if p.is_file():
+                return p
+        return None
+
+    @staticmethod
     def _build_studio_ime_hooks(
         tool_root: Path,
         modified_raw: Dict[str, Tuple[bytes, bool]],
@@ -13427,8 +13464,8 @@ class GboardPatcher:
         """Builds hooks.dex for dynamic Studio IME subtype multiplexing & un-finaled Japanese/base hooks across DEXes."""
         dex_dir = tool_root / "dex"
         patch_java = dex_dir / "PatchImeHooks.java"
-        apktool_jar = Path("/data/data/com.termux/files/usr/share/apktool/apktool.jar")
-        if not (patch_java.is_file() and apktool_jar.is_file()):
+        apktool_jar = GboardPatcher._find_apktool_jar()
+        if not (patch_java.is_file() and apktool_jar is not None):
             return None
 
         dex_cands = sorted(
@@ -13478,7 +13515,7 @@ class GboardPatcher:
                     ip.write_bytes(rb)
                     in_paths.append(str(ip))
                 res = subprocess.run(
-                    ["java", "-cp", f"{dex_dir}:{apktool_jar}", "PatchImeHooks", str(out_p), *in_paths],
+                    ["java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}", "PatchImeHooks", str(out_p), *in_paths],
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
                 )
                 meta_lines: List[str] = []
@@ -14176,7 +14213,7 @@ class GboardPatcher:
             t_spec["keyboard_class"] = "com.custom.gboard.CustomStudioPrimeKeyboard"
             preset_map[f"{tmpl_name}.json"] = t_spec
         tool_root = Path(__file__).resolve().parent
-        ex_dyn = tool_root / "ex_dynamic.json"
+        ex_dyn = tool_root / "layouts" / "examples" / "ex_dynamic.json"
         if ex_dyn.is_file():
             try:
                 dyn_d = json.loads(ex_dyn.read_text(encoding="utf-8"))
@@ -14695,11 +14732,11 @@ class GboardPatcher:
                 if not extra_dex_path.exists():
                     smali_dir = dex_dir / "smali"
                     smali_asm = dex_dir / "SmaliAsm.java"
-                    apktool_jar = Path("/data/data/com.termux/files/usr/share/apktool/apktool.jar")
-                    if smali_dir.is_dir() and smali_asm.is_file() and apktool_jar.is_file():
+                    apktool_jar = self._find_apktool_jar()
+                    if smali_dir.is_dir() and smali_asm.is_file() and apktool_jar is not None:
                         subprocess.run(["javac", "-cp", str(apktool_jar), str(smali_asm)], check=True)
                         subprocess.run(
-                            ["java", "-cp", f"{smali_asm.parent}:{apktool_jar}", "SmaliAsm", "21", str(extra_dex_path), str(smali_dir)],
+                            ["java", "-cp", f"{smali_asm.parent}{os.pathsep}{apktool_jar}", "SmaliAsm", "21", str(extra_dex_path), str(smali_dir)],
                             check=True,
                         )
                     else:

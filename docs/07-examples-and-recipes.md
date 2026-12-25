@@ -105,6 +105,6 @@ Put literal punctuation (`"COMMIT"`) and accented letters (`"DECODE"`) in the sa
 
 ```bash
 rm -f dex/dynamic.dex
-javac -cp /data/data/com.termux/files/usr/share/apktool/apktool.jar dex/SmaliAsm.java
-java -cp dex:/data/data/com.termux/files/usr/share/apktool/apktool.jar SmaliAsm 21 dex/dynamic.dex dex/smali
+javac -cp "$APKTOOL_JAR" dex/SmaliAsm.java
+java -cp "dex:$APKTOOL_JAR" SmaliAsm 21 dex/dynamic.dex dex/smali
 ```

@@ -8,8 +8,8 @@ Builds dex/studio.dex from:
 
 from __future__ import annotations
 
-import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,41 +25,120 @@ SMALI_DIR = DEX_DIR / "studio_smali"
 OUT_DEX = DEX_DIR / "studio.dex"
 
 
+def _version_tuple(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", text))
+
+
+def _android_sdk_dirs() -> list[Path]:
+    raw: list[str] = []
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_key)
+        if val:
+            raw.append(val)
+    raw.extend([
+        str(Path.home() / "android-sdk"),
+        str(Path.home() / "Android" / "Sdk"),
+        str(Path.home() / "Library" / "Android" / "sdk"),
+    ])
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        raw.append(str(Path(local_app_data) / "Android" / "Sdk"))
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for entry in raw:
+        p = Path(entry).expanduser()
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
 def find_android_jar() -> Path:
-    candidates = [
-        Path("/data/data/com.termux/files/home/android-sdk/platforms/android-36/android.jar"),
-    ]
-    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or str(Path.home() / "android-sdk")
-    candidates.extend(sorted((Path(sdk) / "platforms").glob("android-*/android.jar"), reverse=True))
+    env_jar = os.environ.get("ANDROID_JAR")
+    if env_jar:
+        p = Path(env_jar).expanduser()
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"ANDROID_JAR points to missing file: {p}")
+    candidates: list[Path] = []
+    for sdk in _android_sdk_dirs():
+        platforms = sdk / "platforms"
+        if platforms.is_dir():
+            candidates.extend(platforms.glob("android-*/android.jar"))
+    candidates.sort(key=lambda p: _version_tuple(p.parent.name), reverse=True)
     for p in candidates:
         if p.is_file():
             return p
-    raise FileNotFoundError("Could not locate android.jar in android-sdk/platforms")
+    raise FileNotFoundError(
+        "Could not locate android.jar. Set ANDROID_HOME, ANDROID_SDK_ROOT, or ANDROID_JAR."
+    )
 
 
 def find_d8() -> Path:
-    candidates = [
-        Path("/data/data/com.termux/files/home/android-sdk/build-tools/35.0.0/d8"),
-    ]
-    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or str(Path.home() / "android-sdk")
-    candidates.extend(sorted((Path(sdk) / "build-tools").glob("*/d8"), reverse=True))
+    env_d8 = os.environ.get("D8_BIN")
+    if env_d8:
+        p = Path(env_d8).expanduser()
+        if p.is_file():
+            return p
+        raise FileNotFoundError(f"D8_BIN points to missing file: {p}")
+    exe_names = ("d8.bat", "d8") if os.name == "nt" else ("d8",)
+    candidates: list[Path] = []
+    for sdk in _android_sdk_dirs():
+        bt_dir = sdk / "build-tools"
+        if bt_dir.is_dir():
+            for name in exe_names:
+                candidates.extend(bt_dir.glob(f"*/{name}"))
+    candidates.sort(key=lambda p: _version_tuple(p.parent.name), reverse=True)
     for p in candidates:
         if p.is_file():
             return p
-    which_d8 = shutil.which("d8")
-    if which_d8:
-        return Path(which_d8)
-    raise FileNotFoundError("Could not locate d8 in android-sdk/build-tools")
+    for name in exe_names:
+        which_d8 = shutil.which(name)
+        if which_d8:
+            return Path(which_d8)
+    raise FileNotFoundError(
+        "Could not locate d8. Set ANDROID_HOME, ANDROID_SDK_ROOT, D8_BIN, or add d8 to PATH."
+    )
 
 
 def find_apktool_jar() -> Path:
-    for p in (
-        Path("/data/data/com.termux/files/usr/share/apktool/apktool.jar"),
-        Path("/usr/share/apktool/apktool.jar"),
-    ):
+    env_jar = os.environ.get("APKTOOL_JAR")
+    if env_jar:
+        p = Path(env_jar).expanduser()
         if p.is_file():
             return p
-    raise FileNotFoundError("Could not locate apktool.jar")
+        raise FileNotFoundError(f"APKTOOL_JAR points to missing file: {p}")
+    candidates: list[Path] = [
+        Path(sys.prefix) / "share" / "apktool" / "apktool.jar",
+        Path(sys.prefix) / "share" / "java" / "apktool.jar",
+    ]
+    which_apktool = shutil.which("apktool")
+    if which_apktool:
+        bin_path = Path(which_apktool).resolve()
+        candidates.extend([
+            bin_path.parent / "apktool.jar",
+            bin_path.parent.parent / "share" / "apktool" / "apktool.jar",
+            bin_path.parent.parent / "share" / "java" / "apktool.jar",
+            bin_path.parent.parent / "libexec" / "apktool.jar",
+        ])
+        try:
+            wrapper_text = bin_path.read_text(encoding="utf-8", errors="ignore")
+            for m in re.finditer(r"['\"]?(/[^\s'\"]*apktool[^\s'\"]*\.jar)['\"]?", wrapper_text):
+                candidates.append(Path(m.group(1)))
+        except OSError:
+            pass
+    candidates.extend([
+        Path("/usr/share/apktool/apktool.jar"),
+        Path("/usr/local/share/apktool/apktool.jar"),
+        Path("/usr/share/java/apktool.jar"),
+        Path("/opt/homebrew/share/apktool/apktool.jar"),
+    ])
+    for p in candidates:
+        if p.is_file():
+            return p
+    raise FileNotFoundError(
+        "Could not locate apktool.jar. Set APKTOOL_JAR or install apktool in a standard location."
+    )
 
 
 def run(cmd: list[str]) -> None:
@@ -128,7 +207,7 @@ def build() -> Path:
         # 4. Assemble Studio Smali bridge
         smali_dex = tmp_path / "studio_smali.dex"
         run([
-            "java", "-cp", f"{DEX_DIR}:{apktool_jar}",
+            "java", "-cp", f"{DEX_DIR}{os.pathsep}{apktool_jar}",
             "SmaliAsm", "21", str(smali_dex), str(SMALI_DIR),
         ])
 

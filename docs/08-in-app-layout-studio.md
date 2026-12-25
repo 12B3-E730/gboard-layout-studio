@@ -19,7 +19,7 @@ python3 glt.py patch base_apks.apks \
 # Bundle --studio alongside static/dynamic --layout-json layouts (also seeded as presets)
 python3 glt.py patch base_apks.apks \
   --studio \
-  --layout-json ex_dynamic.json \
+  --layout-json layouts/examples/ex_dynamic.json \
   --rename-package com.custom.studio.latin \
   -o builds/gboard_studio_combo.apk
 
