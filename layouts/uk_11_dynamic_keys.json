@@ -1,0 +1,143 @@
+{
+  "name": "uk_11_dynamic_keys",
+  "language": "en-GB",
+  "variant": "uk_11_dynamic_keys",
+  "display_name": "UK 11: Dynamic Keys",
+  "rows": [
+    [
+      {"char": "q", "popup": ["1", "qw"]},
+      {"char": "w", "popup": ["2"]},
+      {"char": "e", "popup": ["3", "é", "è", "ê", "ë"]},
+      {"char": "r", "popup": ["4"]},
+      {"char": "t", "popup": ["5"]},
+      {"char": "y", "popup": ["6"]},
+      {"char": "u", "popup": ["7", "ú", "ü", "ù", "û"]},
+      {"char": "i", "popup": ["8", "í", "ï", "î", "ì"]},
+      {"char": "o", "popup": ["9", "ó", "ö", "ô", "ò", "ø"]},
+      {"char": "p", "popup": ["0"]}
+    ],
+    [
+      {"char": "a", "popup": ["á", "à", "â", "ä", "æ"]},
+      {"char": "s", "popup": ["ß", "ś", "š"]},
+      {"char": "d"},
+      {"char": "f"},
+      {"char": "g"},
+      {"char": "h"},
+      {"char": "j"},
+      {"char": "k"},
+      {"char": "l", "popup": ["£"]},
+      {"mode_toggle": "accents", "label": "´", "weight": 1.0}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.5},
+      {"char": "z"},
+      {"char": "x"},
+      {"char": "c", "popup": ["ç", "©"]},
+      {"char": "v"},
+      {"char": "b"},
+      {"char": "n", "popup": ["ñ"]},
+      {"char": "m"},
+      {"special": "DELETE", "weight": 1.5}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "label": "?123", "weight": 1.5},
+      {"char": ",", "weight": 1.0},
+      {"mode_toggle": "greek", "label": "αβ", "weight": 1.0},
+      {"special": "SPACE", "weight": 3.0},
+      {"char": ".", "popup": [".co.uk", ".org.uk", ".com", "!", "?"], "weight": 1.0},
+      {"char": "£", "popup": ["€", "$", "¥"], "weight": 1.0},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ],
+  "dynamic_rules": {
+    "reset_on_space": true,
+    "reset_on_enter": true,
+    "clear_mode_on_type": true,
+    "rules": [
+      {
+        "mode": "",
+        "suffix": "http",
+        "keys": [
+          {"row": 0, "col": 9, "press": "://", "label": "://"},
+          {"row": 3, "col": 4, "press": ".co.uk", "label": ".uk", "popups": [".co.uk", ".org.uk", ".gov.uk", ".com"]}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "q",
+        "keys": [
+          {"row": 0, "col": 1, "press": "u", "label": "u", "shift_press": "U", "popups": ["ü", "ú", "ù", "û"]},
+          {"row": 0, "col": 2, "press": "ua", "label": "ua"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "t",
+        "keys": [
+          {"row": 0, "col": 5, "press": "h", "label": "h", "shift_press": "H"},
+          {"row": 1, "col": 5, "press": "h", "label": "h·th", "popups": ["th", "the", "that", "this"]}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "c",
+        "keys": [
+          {"row": 0, "col": 5, "press": "h", "label": "h", "shift_press": "H"},
+          {"row": 0, "col": 1, "press": "k", "label": "k", "shift_press": "K"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "s",
+        "keys": [
+          {"row": 0, "col": 1, "press": "h", "label": "h", "shift_press": "H"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "(",
+        "keys": [
+          {"row": 3, "col": 5, "press": ")", "label": ")"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "[",
+        "keys": [
+          {"row": 3, "col": 5, "press": "]", "label": "]"}
+        ]
+      },
+      {
+        "mode": "accents",
+        "suffix": "",
+        "keys": [
+          {"row": 1, "col": 0, "press": "á", "shift_press": "Á", "popups": ["á", "à", "â", "ä", "æ", "å"]},
+          {"row": 0, "col": 2, "press": "é", "shift_press": "É", "popups": ["é", "è", "ê", "ë"]},
+          {"row": 0, "col": 7, "press": "í", "shift_press": "Í", "popups": ["í", "ì", "î", "ï"]},
+          {"row": 0, "col": 8, "press": "ó", "shift_press": "Ó", "popups": ["ó", "ò", "ô", "ö", "œ", "ø"]},
+          {"row": 0, "col": 6, "press": "ú", "shift_press": "Ú", "popups": ["ú", "ù", "û", "ü"]},
+          {"row": 0, "col": 5, "press": "ý", "shift_press": "Ý", "popups": ["ý", "ÿ"]},
+          {"row": 2, "col": 3, "press": "ç", "shift_press": "Ç"},
+          {"row": 2, "col": 6, "press": "ñ", "shift_press": "Ñ"}
+        ]
+      },
+      {
+        "mode": "greek",
+        "suffix": "",
+        "keys": [
+          {"row": 1, "col": 0, "press": "α", "shift_press": "Α", "label": "α"},
+          {"row": 2, "col": 5, "press": "β", "shift_press": "Β", "label": "β"},
+          {"row": 1, "col": 4, "press": "γ", "shift_press": "Γ", "label": "γ"},
+          {"row": 1, "col": 2, "press": "δ", "shift_press": "Δ", "label": "δ"},
+          {"row": 0, "col": 2, "press": "ε", "shift_press": "Ε", "label": "ε"},
+          {"row": 0, "col": 4, "press": "θ", "shift_press": "Θ", "label": "θ"},
+          {"row": 1, "col": 8, "press": "λ", "shift_press": "Λ", "label": "λ"},
+          {"row": 2, "col": 7, "press": "μ", "shift_press": "Μ", "label": "μ"},
+          {"row": 0, "col": 9, "press": "π", "shift_press": "Π", "label": "π"},
+          {"row": 1, "col": 1, "press": "σ", "shift_press": "Σ", "label": "σ"},
+          {"row": 0, "col": 8, "press": "ω", "shift_press": "Ω", "label": "ω"}
+        ]
+      }
+    ]
+  }
+}

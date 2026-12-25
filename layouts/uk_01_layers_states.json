@@ -1,0 +1,55 @@
+{
+  "name": "uk_01_layers_states",
+  "language": "en-UK",
+  "variant": "uk_01_layers_states",
+  "display_name": "UK 01: Layers & States",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q", "caps_char": "Q", "alt_char": "1", "popup": ["1", "!"]},
+      {"char": "w", "shift_char": "W", "caps_char": "W", "alt_char": "2", "popup": ["2", "@"]},
+      {"char": "e", "shift_char": "E", "caps_char": "É", "alt_char": "3", "popup": ["3", "€"]},
+      {"char": "r", "shift_char": "R", "caps_char": "R", "alt_char": "4", "popup": ["4", "®"]},
+      {"char": "t", "shift_char": "T", "caps_char": "T", "alt_char": "5", "popup": ["5", "™"]},
+      {"char": "y", "shift_char": "Y", "caps_char": "Y", "alt_char": "6", "popup": ["6", "^"]},
+      {"char": "u", "shift_char": "U", "caps_char": "Ú", "alt_char": "7", "popup": ["7", "&"]},
+      {"char": "i", "shift_char": "I", "caps_char": "Í", "alt_char": "8", "popup": ["8", "*"]},
+      {"char": "o", "shift_char": "O", "caps_char": "Ó", "alt_char": "9", "popup": ["9", "("]},
+      {"char": "p", "shift_char": "P", "caps_char": "P", "alt_char": "0", "popup": ["0", ")"]}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "caps_char": "Á", "alt_char": "@", "states": {"ALT": {"char": "£", "intention": "COMMIT"}}},
+      {"char": "s", "shift_char": "S", "caps_char": "S", "alt_char": "#"},
+      {"char": "d", "shift_char": "D", "caps_char": "D", "alt_char": "£"},
+      {"char": "f", "shift_char": "F", "caps_char": "F", "alt_char": "€"},
+      {"char": "g", "shift_char": "G", "caps_char": "G", "alt_char": "&"},
+      {"char": "h", "shift_char": "H", "caps_char": "H", "alt_char": "-"},
+      {"char": "j", "shift_char": "J", "caps_char": "J", "alt_char": "+"},
+      {"char": "k", "shift_char": "K", "caps_char": "K", "alt_char": "("},
+      {"char": "l", "shift_char": "L", "caps_char": "L", "alt_char": ")"}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.35, "slide_up": "CAPS_LOCK"},
+      {"char": "z", "shift_char": "Z", "caps_char": "Z", "alt_char": "!"},
+      {"char": "x", "shift_char": "X", "caps_char": "X", "alt_char": "\""},
+      {"char": "c", "shift_char": "C", "caps_char": "C", "alt_char": "'"},
+      {"char": "v", "shift_char": "V", "caps_char": "V", "alt_char": ":"},
+      {"char": "b", "shift_char": "B", "caps_char": "B", "alt_char": ";"},
+      {"char": "n", "shift_char": "N", "caps_char": "N", "alt_char": "/"},
+      {"char": "m", "shift_char": "M", "caps_char": "M", "alt_char": "?"},
+      {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"char": "ALT", "keycode": "ALT_LEFT", "intention": "COMMIT", "weight": 1.0},
+      {"char": "£", "shift_char": "€", "alt_char": "¬", "weight": 0.9},
+      {"special": "SPACE", "weight": 3.6},
+      {"char": ",", "shift_char": ";", "alt_char": "<", "weight": 0.9},
+      {"char": ".", "shift_char": ":", "alt_char": ">", "weight": 0.9},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ]
+}

@@ -1,0 +1,54 @@
+{
+  "name": "uk_03_gestures",
+  "language": "en-UK",
+  "variant": "uk_03_gestures",
+  "display_name": "UK 03: Gestures & Flicks",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q", "slide_up": "1", "slide_down": "!"},
+      {"char": "w", "shift_char": "W", "slide_up": "2", "slide_down": "\""},
+      {"char": "e", "shift_char": "E", "slide_up": "3", "slide_down": "£"},
+      {"char": "r", "shift_char": "R", "slide_up": "4", "slide_down": "$"},
+      {"char": "t", "shift_char": "T", "slide_up": "5", "slide_down": "%"},
+      {"char": "y", "shift_char": "Y", "slide_up": "6", "slide_down": "^"},
+      {"char": "u", "shift_char": "U", "slide_up": "7", "slide_down": "&"},
+      {"char": "i", "shift_char": "I", "slide_up": "8", "slide_down": "*"},
+      {"char": "o", "shift_char": "O", "slide_up": "9", "slide_down": "("},
+      {"char": "p", "shift_char": "P", "slide_up": "0", "slide_down": ")"}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "slide_up": "@", "slide_down": "~", "slide_left": "£"},
+      {"char": "s", "shift_char": "S", "slide_up": "#", "slide_down": "§", "slide_right": "€"},
+      {"char": "d", "shift_char": "D", "slide_up": "$", "slide_down": "_"},
+      {"char": "f", "shift_char": "F", "slide_up": "-", "slide_down": "+"},
+      {"char": "g", "shift_char": "G", "slide_up": "=", "slide_down": "/"},
+      {"char": "h", "shift_char": "H", "slide_up": "[", "slide_down": "{"},
+      {"char": "j", "shift_char": "J", "slide_up": "]", "slide_down": "}"},
+      {"char": "k", "shift_char": "K", "slide_up": ";", "slide_down": ":"},
+      {"char": "l", "shift_char": "L", "slide_up": "'", "slide_down": "\""}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.3, "slide_up": "CAPS_LOCK", "slide_down": "UNLOCK_SHIFT", "double_tap": "LOCK_SHIFT"},
+      {"char": "z", "shift_char": "Z", "slide_up": "\\", "slide_down": "|"},
+      {"char": "x", "shift_char": "X", "slide_up": "<", "slide_down": ">"},
+      {"char": "c", "shift_char": "C", "slide_up": "©", "long_press": "LAUNCH_PREFERENCE_ACTIVITY"},
+      {"char": "v", "shift_char": "V", "slide_up": "LAUNCH_VOICE_IME"},
+      {"char": "b", "shift_char": "B", "slide_up": "•", "double_tap": "£"},
+      {"char": "n", "shift_char": "N", "slide_up": "–", "slide_down": "—"},
+      {"char": "m", "shift_char": "M", "slide_up": "?", "slide_down": "!"},
+      {"special": "DELETE", "weight": 1.5, "slide_left": "DELETE_WORD", "slide_up": "CLEAR_ALL"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0, "long_press": "SHOW_SYSTEM_IME_PICKER"},
+      {"char": ",", "shift_char": "<", "slide_up": ";", "double_tap": ";"},
+      {"special": "SPACE", "weight": 3.8, "slide_up": "LAUNCH_VOICE_IME", "double_tap": ". "},
+      {"char": ".", "shift_char": ">", "slide_up": ":", "slide_down": "?", "double_tap": "…"},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ]
+}

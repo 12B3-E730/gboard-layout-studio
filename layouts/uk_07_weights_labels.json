@@ -1,0 +1,59 @@
+{
+  "name": "uk_07_weights_labels",
+  "language": "en-UK",
+  "variant": "uk_07_weights_labels",
+  "display_name": "UK 07: Split Weights & Labels",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 0.85,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q", "weight": 1.0},
+      {"char": "w", "shift_char": "W", "weight": 1.0},
+      {"char": "e", "shift_char": "E", "weight": 1.0},
+      {"char": "r", "shift_char": "R", "weight": 1.0},
+      {"char": "t", "shift_char": "T", "weight": 1.0},
+      {"spacer": true, "weight": 2.0},
+      {"char": "y", "shift_char": "Y", "weight": 1.0},
+      {"char": "u", "shift_char": "U", "weight": 1.0},
+      {"char": "i", "shift_char": "I", "weight": 1.0},
+      {"char": "o", "shift_char": "O", "weight": 1.0},
+      {"char": "p", "shift_char": "P", "weight": 1.0}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "weight": 1.15},
+      {"char": "s", "shift_char": "S", "weight": 1.0},
+      {"char": "d", "shift_char": "D", "weight": 1.0},
+      {"char": "f", "shift_char": "F", "weight": 1.0},
+      {"char": "g", "shift_char": "G", "weight": 1.0},
+      {"spacer": true, "weight": 1.7},
+      {"char": "h", "shift_char": "H", "weight": 1.0},
+      {"char": "j", "shift_char": "J", "weight": 1.0},
+      {"char": "k", "shift_char": "K", "weight": 1.0},
+      {"char": "l", "shift_char": "L", "weight": 1.0},
+      {"char": "£", "label": "£GBP", "shift_char": "€", "weight": 1.15}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.65},
+      {"char": "z", "shift_char": "Z", "weight": 0.9},
+      {"char": "x", "shift_char": "X", "weight": 0.9},
+      {"char": "c", "shift_char": "C", "weight": 0.9},
+      {"char": "v", "shift_char": "V", "weight": 0.9},
+      {"spacer": true, "weight": 2.4},
+      {"char": "b", "shift_char": "B", "weight": 0.9},
+      {"char": "n", "shift_char": "N", "weight": 0.9},
+      {"char": "m", "shift_char": "M", "weight": 0.9},
+      {"special": "DELETE", "weight": 1.65}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.4},
+      {"char": "@", "label": "@at", "popup": ["@gmail.com", "@co.uk", "@user"], "weight": 1.0},
+      {"special": "SPACE", "weight": 2.8},
+      {"char": "?", "label": "?ask", "popup": ["?v=1", "?!", "¿"], "weight": 1.4},
+      {"special": "SPACE", "weight": 2.8},
+      {"char": ".", "label": ".dot", "popup": [".co.uk", ".org.uk", ".gov.uk"], "weight": 1.0},
+      {"special": "ENTER", "weight": 1.6}
+    ]
+  ]
+}

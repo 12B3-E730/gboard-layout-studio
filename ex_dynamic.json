@@ -1,0 +1,173 @@
+{
+  "name": "dynamic_accent_single_tap",
+  "language": "en",
+  "variant": "dynamic_accent_single_tap",
+  "display_name": "Dynamic Accent Key (Single-Tap)",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q", "popup": ["1", "!"]},
+      {"char": "w", "shift_char": "W", "popup": ["2", "@"]},
+      {"char": "e", "shift_char": "E", "popup": ["3", "#"]},
+      {"char": "r", "shift_char": "R", "popup": ["4", "$"]},
+      {"char": "t", "shift_char": "T", "popup": ["5", "%"]},
+      {"char": "y", "shift_char": "Y", "popup": ["6", "^"]},
+      {"char": "u", "shift_char": "U", "popup": ["7", "&"]},
+      {"char": "i", "shift_char": "I", "popup": ["8", "*"]},
+      {"char": "o", "shift_char": "O", "popup": ["9", "("]},
+      {"char": "p", "shift_char": "P", "popup": ["0", ")"]}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "popup": ["~"]},
+      {"char": "s", "shift_char": "S", "popup": ["_"]},
+      {"char": "d", "shift_char": "D", "popup": ["-"]},
+      {"char": "f", "shift_char": "F", "popup": ["+"]},
+      {"char": "g", "shift_char": "G", "popup": ["="]},
+      {"char": "h", "shift_char": "H", "popup": ["/"]},
+      {"char": "j", "shift_char": "J", "popup": ["\\"]},
+      {"char": "k", "shift_char": "K", "popup": [";"]},
+      {"char": "l", "shift_char": "L", "popup": [":"]}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+      {"char": "z", "shift_char": "Z", "popup": ["<"]},
+      {"char": "x", "shift_char": "X", "popup": [">"]},
+      {"char": "c", "shift_char": "C", "popup": ["{"]},
+      {"char": "v", "shift_char": "V", "popup": ["}"]},
+      {"char": "b", "shift_char": "B", "popup": ["["]},
+      {"char": "n", "shift_char": "N", "popup": ["]"]},
+      {"char": "m", "shift_char": "M", "popup": ["\""]},
+      {"special": "DELETE", "weight": 1.25, "slide_left": "DELETE_WORD"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": "◌́", "intention": "DECODE", "weight": 1.0},
+      {"special": "SPACE", "weight": 3.5},
+      {"char": ".", "shift_char": ">", "popup": [",", "?", "!"]},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ],
+  "dynamic_rules": {
+    "reset_on_space": true,
+    "reset_on_enter": true,
+    "clear_mode_on_type": true,
+    "rules": [
+      {
+        "mode": "",
+        "suffix": "a",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "á", "shift_press": "\u0301", "shift_label": "Á"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "A",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "Á", "shift_press": "\u0301", "shift_label": "Á"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "e",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "é", "shift_press": "\u0301", "shift_label": "É"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "E",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "É", "shift_press": "\u0301", "shift_label": "É"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "i",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "í", "shift_press": "\u0301", "shift_label": "Í"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "I",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "Í", "shift_press": "\u0301", "shift_label": "Í"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "o",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "ó", "shift_press": "\u0301", "shift_label": "Ó"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "O",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "Ó", "shift_press": "\u0301", "shift_label": "Ó"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "u",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "ú", "shift_press": "\u0301", "shift_label": "Ú"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "U",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0301", "label": "Ú", "shift_press": "\u0301", "shift_label": "Ú"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "n",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0303", "label": "ñ", "shift_press": "\u0303", "shift_label": "Ñ"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "N",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0303", "label": "Ñ", "shift_press": "\u0303", "shift_label": "Ñ"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "c",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0327", "label": "ç", "shift_press": "\u0327", "shift_label": "Ç"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "C",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u0327", "label": "Ç", "shift_press": "\u0327", "shift_label": "Ç"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "s",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u030c", "label": "š", "shift_press": "\u030c", "shift_label": "Š"}
+        ]
+      },
+      {
+        "mode": "",
+        "suffix": "S",
+        "keys": [
+          {"row": 3, "col": 2, "press": "\u030c", "label": "Š", "shift_press": "\u030c", "shift_label": "Š"}
+        ]
+      }
+    ]
+  }
+}
+

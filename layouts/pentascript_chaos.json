@@ -1,0 +1,248 @@
+{
+  "name": "pentascript_ergonomic_atlas",
+  "language": "en",
+  "variant": "pentascript_ergonomic_atlas",
+  "display_name": "Pentascript Ergonomic (5-Page Multi-Script)",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "ქ", "shift_char": "Ქ", "alt_char": "1", "popup": ["1", "q", "ք", "կ"]},
+      {"char": "წ", "shift_char": "Წ", "alt_char": "2", "popup": ["2", "w", "ծ", "ց"]},
+      {"char": "ε", "shift_char": "Ε", "alt_char": "3", "popup": ["3", "e", "е", "ე", "ե"]},
+      {"char": "р", "shift_char": "Р", "alt_char": "4", "popup": ["4", "r", "ρ", "რ", "ր"]},
+      {"char": "т", "shift_char": "Т", "alt_char": "5", "popup": ["5", "t", "τ", "ტ", "տ"]},
+      {"char": "θ", "shift_char": "Θ", "alt_char": "6", "popup": ["6", "y", "თ", "թ", "ы"]},
+      {"char": "у", "shift_char": "У", "alt_char": "7", "popup": ["7", "u", "υ", "უ", "ու"]},
+      {"char": "и", "shift_char": "И", "alt_char": "8", "popup": ["8", "i", "ι", "ი", "ի"]},
+      {"char": "ο", "shift_char": "Ο", "alt_char": "9", "popup": ["9", "o", "о", "ო", "ո"]},
+      {"char": "π", "shift_char": "Π", "alt_char": "0", "popup": ["0", "p", "п", "პ", "պ"]}
+    ],
+    [
+      {"char": "ა", "shift_char": "Ა", "alt_char": "@", "popup": ["a", "α", "а", "ա"]},
+      {"char": "ს", "shift_char": "Ს", "alt_char": "#", "popup": ["s", "σ", "с", "ս"]},
+      {"char": "д", "shift_char": "Დ", "alt_char": "$", "popup": ["d", "δ", "დ", "դ"]},
+      {"char": "ֆ", "shift_char": "Ֆ", "alt_char": "%", "popup": ["f", "φ", "ф", "ფ"]},
+      {"char": "г", "shift_char": "Г", "alt_char": "&", "popup": ["g", "γ", "გ", "գ"]},
+      {"char": "հ", "shift_char": "Հ", "alt_char": "-", "popup": ["h", "η", "ჰ", "х"]},
+      {"char": "j", "shift_char": "J", "alt_char": "+", "popup": ["ჯ", "ջ", "ј"]},
+      {"char": "k", "shift_char": "K", "alt_char": "(", "popup": ["κ", "к", "კ", "կ"]},
+      {"char": "λ", "shift_char": "Λ", "alt_char": ")", "popup": ["l", "л", "ლ", "լ"]}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+      {"special": "SWITCH_SUB_CATEGORY", "label": "1/5", "data": "SUB_CATEGORY_2", "weight": 1.1},
+      {"char": "ზ", "shift_char": "Ზ", "alt_char": "!", "popup": ["z", "ζ", "з", "զ"]},
+      {"char": "x", "shift_char": "X", "alt_char": "\"", "popup": ["ξ", "χ", "ხ", "խ"]},
+      {"char": "ц", "shift_char": "Ц", "alt_char": "'", "popup": ["c", "ც", "ց"]},
+      {"char": "ვ", "shift_char": "Ვ", "alt_char": ":", "popup": ["v", "β", "в", "վ"]},
+      {"char": "б", "shift_char": "Б", "alt_char": ";", "popup": ["b", "ბ", "բ"]},
+      {"char": "н", "shift_char": "Н", "alt_char": "/", "popup": ["n", "ν", "ნ", "ն"]},
+      {"char": "м", "shift_char": "Მ", "alt_char": "?", "popup": ["m", "μ", "მ", "մ"]},
+      {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": "՝", "shift_char": "·", "popup": [",", ";", "«", "„"]},
+      {"special": "SPACE", "weight": 3.5},
+      {"special": "CLIPBOARD", "weight": 1.0},
+      {"char": "։", "shift_char": "჻", "popup": [".", ":", "՞", "՜", "»", "“", "…"]},
+      {"special": "ENTER", "weight": 1.4}
+    ]
+  ],
+  "alt_pages": {
+    "SUB_CATEGORY_2": [
+      [
+        {"char": "ჭ", "shift_char": "Ჭ", "popup": ["ճ", "ч"]},
+        {"char": "ყ", "shift_char": "Ყ", "popup": ["կ", "қ"]},
+        {"char": "ё", "shift_char": "Ё", "popup": ["э", "է", "ը"]},
+        {"char": "ռ", "shift_char": "Ռ", "popup": ["ր", "р"]},
+        {"char": "թ", "shift_char": "Թ", "popup": ["თ", "т"]},
+        {"char": "ы", "shift_char": "Ы", "popup": ["յ", "ყ"]},
+        {"char": "ю", "shift_char": "Ю", "popup": ["ու", "უ"]},
+        {"char": "я", "shift_char": "Я", "popup": ["ի", "ი"]},
+        {"char": "օ", "shift_char": "Օ", "popup": ["ո", "ო"]},
+        {"char": "փ", "shift_char": "Փ", "popup": ["ფ", "п"]}
+      ],
+      [
+        {"char": "և", "shift_char": "ԵՒ", "popup": ["ա", "ა"]},
+        {"char": "շ", "shift_char": "Շ", "popup": ["შ", "ш", "щ"]},
+        {"char": "ձ", "shift_char": "Ձ", "popup": ["ძ", "д"]},
+        {"char": "ծ", "shift_char": "Ծ", "popup": ["ც", "ц"]},
+        {"char": "ղ", "shift_char": "Ղ", "popup": ["ღ", "г"]},
+        {"char": "խ", "shift_char": "Խ", "popup": ["ხ", "х"]},
+        {"char": "ջ", "shift_char": "Ջ", "popup": ["ჯ", "ж"]},
+        {"char": "ժ", "shift_char": "Ժ", "popup": ["ჟ", "ж"]},
+        {"char": "չ", "shift_char": "Չ", "popup": ["ჩ", "ч"]}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "2/5", "data": "SUB_CATEGORY_3", "weight": 1.1},
+        {"char": "ძ", "shift_char": "Ძ", "popup": ["ձ", "з"]},
+        {"char": "ღ", "shift_char": "Ღ", "popup": ["ղ", "ғ"]},
+        {"char": "ჩ", "shift_char": "Ჩ", "popup": ["չ", "ч"]},
+        {"char": "ჟ", "shift_char": "Ჟ", "popup": ["ժ", "ж"]},
+        {"char": "შ", "shift_char": "Შ", "popup": ["շ", "ш"]},
+        {"char": "щ", "shift_char": "Щ", "popup": ["ш", "շ"]},
+        {"char": "ш", "shift_char": "Ш", "popup": ["щ", "შ"]},
+        {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "՞", "shift_char": "՜", "popup": ["?", "!", "՝"]},
+        {"special": "SPACE", "weight": 3.5},
+        {"special": "CLIPBOARD", "weight": 1.0},
+        {"char": "«", "shift_char": "»", "popup": ["„", "“", "։"]},
+        {"special": "ENTER", "weight": 1.4}
+      ]
+    ],
+    "SUB_CATEGORY_3": [
+      [
+        {"char": "қ", "shift_char": "Қ", "popup": ["к", "ქ"]},
+        {"char": "ς", "shift_char": "Σ", "popup": ["σ", "ს"]},
+        {"char": "є", "shift_char": "Є", "popup": ["ε", "е"]},
+        {"char": "ρ", "shift_char": "Ρ", "popup": ["р", "რ"]},
+        {"char": "τ", "shift_char": "Τ", "popup": ["т", "ტ"]},
+        {"char": "υ", "shift_char": "Υ", "popup": ["ү", "у"]},
+        {"char": "ү", "shift_char": "Ү", "popup": ["ұ", "უ"]},
+        {"char": "ї", "shift_char": "Ї", "popup": ["і", "ι"]},
+        {"char": "ω", "shift_char": "Ω", "popup": ["ο", "ө"]},
+        {"char": "φ", "shift_char": "Φ", "popup": ["ֆ", "ფ"]}
+      ],
+      [
+        {"char": "α", "shift_char": "Α", "popup": ["ә", "ა"]},
+        {"char": "σ", "shift_char": "Σ", "popup": ["ς", "ს"]},
+        {"char": "δ", "shift_char": "Δ", "popup": ["ђ", "д"]},
+        {"char": "ә", "shift_char": "Ә", "popup": ["ა", "а"]},
+        {"char": "γ", "shift_char": "Γ", "popup": ["ғ", "ґ"]},
+        {"char": "η", "shift_char": "Η", "popup": ["հ", "һ"]},
+        {"char": "ћ", "shift_char": "Ћ", "popup": ["ђ", "ч"]},
+        {"char": "κ", "shift_char": "Κ", "popup": ["қ", "კ"]},
+        {"char": "љ", "shift_char": "Љ", "popup": ["λ", "л"]}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "3/5", "data": "SUB_CATEGORY_4", "weight": 1.1},
+        {"char": "ζ", "shift_char": "Ζ", "popup": ["ზ", "з"]},
+        {"char": "ξ", "shift_char": "Ξ", "popup": ["χ", "x"]},
+        {"char": "χ", "shift_char": "Χ", "popup": ["ხ", "х"]},
+        {"char": "ψ", "shift_char": "Ψ", "popup": ["პ", "п"]},
+        {"char": "β", "shift_char": "Β", "popup": ["ვ", "б"]},
+        {"char": "њ", "shift_char": "Њ", "popup": ["ң", "ν"]},
+        {"char": "μ", "shift_char": "Μ", "popup": ["მ", "м"]},
+        {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "·", "shift_char": ";", "popup": [",", "՝"]},
+        {"special": "SPACE", "weight": 3.5},
+        {"special": "CLIPBOARD", "weight": 1.0},
+        {"char": "…", "shift_char": "—", "popup": [".", "։", "჻"]},
+        {"special": "ENTER", "weight": 1.4}
+      ]
+    ],
+    "SUB_CATEGORY_4": [
+      [
+        {"char": "ჴ", "shift_char": "Ჴ", "popup": ["ქ", "ք"]},
+        {"char": "ჳ", "shift_char": "Ჳ", "popup": ["ვ", "ւ"]},
+        {"char": "ѣ", "shift_char": "Ѣ", "popup": ["э", "է"]},
+        {"char": "э", "shift_char": "Э", "popup": ["ե", "ე"]},
+        {"char": "þ", "shift_char": "Þ", "popup": ["θ", "თ"]},
+        {"char": "ჲ", "shift_char": "Ჲ", "popup": ["յ", "й"]},
+        {"char": "ѵ", "shift_char": "Ѵ", "popup": ["υ", "ւ"]},
+        {"char": "ჱ", "shift_char": "Ჱ", "popup": ["ի", "ი"]},
+        {"char": "ჵ", "shift_char": "Ჵ", "popup": ["օ", "ω"]},
+        {"char": "ჶ", "shift_char": "Ჶ", "popup": ["ֆ", "ფ"]}
+      ],
+      [
+        {"char": "æ", "shift_char": "Æ", "popup": ["ა", "ա"]},
+        {"char": "ß", "shift_char": "ẞ", "popup": ["ს", "ս"]},
+        {"char": "ð", "shift_char": "Ð", "popup": ["დ", "դ"]},
+        {"char": "ѳ", "shift_char": "Ѳ", "popup": ["φ", "ֆ"]},
+        {"char": "ґ", "shift_char": "Ґ", "popup": ["გ", "գ"]},
+        {"char": "ჺ", "shift_char": "Ჺ", "popup": ["հ", "ჰ"]},
+        {"char": "џ", "shift_char": "Џ", "popup": ["ჯ", "ջ"]},
+        {"char": "ҝ", "shift_char": "Ҝ", "popup": ["კ", "կ"]},
+        {"char": "ӆ", "shift_char": "Ӆ", "popup": ["ლ", "լ"]}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "4/5", "data": "SUB_CATEGORY_5", "weight": 1.1},
+        {"char": "ҙ", "shift_char": "Ҙ", "popup": ["ზ", "զ"]},
+        {"char": "ѯ", "shift_char": "Ѯ", "popup": ["ξ", "x"]},
+        {"char": "ҷ", "shift_char": "Ҷ", "popup": ["ც", "ց"]},
+        {"char": "œ", "shift_char": "Œ", "popup": ["ო", "ո"]},
+        {"char": "ø", "shift_char": "Ø", "popup": ["ө", "ο"]},
+        {"char": "ჼ", "shift_char": "᲼", "popup": ["ნ", "ն"]},
+        {"char": "ѫ", "shift_char": "Ѫ", "popup": ["ꙗ", "я"]},
+        {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "„", "shift_char": "“", "popup": ["«", "»", "՝"]},
+        {"special": "SPACE", "weight": 3.5},
+        {"special": "CLIPBOARD", "weight": 1.0},
+        {"char": "჻", "shift_char": "՟", "popup": ["։", ".", "…"]},
+        {"special": "ENTER", "weight": 1.4}
+      ]
+    ],
+    "SUB_CATEGORY_5": [
+      [
+        {"char": "ʔ", "shift_char": "ʡ", "popup": ["ʕ", "q"]},
+        {"char": "w", "shift_char": "ʍ", "popup": ["ʋ", "ვ"]},
+        {"char": "ə", "shift_char": "Ə", "popup": ["ɛ", "ɘ", "ɜ"]},
+        {"char": "ɾ", "shift_char": "ʁ", "popup": ["ɹ", "ʀ", "r"]},
+        {"char": "ʈ", "shift_char": "Ʈ", "popup": ["t", "т"]},
+        {"char": "ɨ", "shift_char": "Ɨ", "popup": ["ʉ", "ы"]},
+        {"char": "ʊ", "shift_char": "Ʊ", "popup": ["u", "ɯ"]},
+        {"char": "ɪ", "shift_char": "Ɪ", "popup": ["i", "ʏ"]},
+        {"char": "ɔ", "shift_char": "Ɔ", "popup": ["o", "ɒ"]},
+        {"char": "ɸ", "shift_char": "ⱱ", "popup": ["p", "β"]}
+      ],
+      [
+        {"char": "ɑ", "shift_char": "Ɑ", "popup": ["a", "ɐ", "ɒ"]},
+        {"char": "ʃ", "shift_char": "Ʃ", "popup": ["ʂ", "ɕ", "s"]},
+        {"char": "ɖ", "shift_char": "Ɖ", "popup": ["d", "д"]},
+        {"char": "◌̃", "shift_char": "◌̄", "popup": ["◌́", "◌̀", "◌̈", "◌̊"]},
+        {"char": "ɣ", "shift_char": "Ɣ", "popup": ["ɠ", "ɢ"]},
+        {"char": "ħ", "shift_char": "Ħ", "popup": ["ɦ", "h"]},
+        {"char": "ʒ", "shift_char": "Ʒ", "popup": ["ʐ", "ʑ", "ʝ"]},
+        {"char": "ɲ", "shift_char": "Ɲ", "popup": ["ŋ", "ɳ", "ɴ"]},
+        {"char": "ɬ", "shift_char": "ɮ", "popup": ["ɭ", "ʎ", "ʟ"]}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "5/5", "data": "SUB_CATEGORY_1", "weight": 1.1},
+        {"char": "ˈ", "shift_char": "ˌ", "popup": ["ː", "ˑ", "ʼ"]},
+        {"char": "◌́", "shift_char": "◌̀", "popup": ["◌̂", "◌̌", "◌̃"]},
+        {"char": "◌̈", "shift_char": "◌̊", "popup": ["◌̣", "◌̧", "◌̨"]},
+        {"char": "ʋ", "shift_char": "ⱴ", "popup": ["v", "β"]},
+        {"char": "ɓ", "shift_char": "Ɓ", "popup": ["b", "б"]},
+        {"char": "ŋ", "shift_char": "Ŋ", "popup": ["n", "н"]},
+        {"char": "ɱ", "shift_char": "Ɱ", "popup": ["m", "м"]},
+        {"special": "DELETE", "weight": 1.4, "slide_left": "DELETE_WORD"}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "/", "shift_char": "[", "popup": ["]", "⟨", "⟩", ","]},
+        {"special": "SPACE", "weight": 3.5},
+        {"special": "CLIPBOARD", "weight": 1.0},
+        {"char": ".", "shift_char": "]", "popup": ["/", "|", "‖", "…"]},
+        {"special": "ENTER", "weight": 1.4}
+      ]
+    ]
+  },
+  "conditions": [
+    {
+      "if": "device=\"tablet\" device_size=\"large\"",
+      "scaling": 1.15
+    }
+  ]
+}

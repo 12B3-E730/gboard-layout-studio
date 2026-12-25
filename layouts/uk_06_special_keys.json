@@ -1,0 +1,68 @@
+{
+  "name": "uk_06_special_keys",
+  "language": "en-UK",
+  "variant": "uk_06_special_keys",
+  "display_name": "UK 06: Special Keys & Nav",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"special": "ESCAPE", "weight": 1.1},
+      {"special": "TAB", "weight": 1.1},
+      {"special": "ARROW_LEFT", "weight": 0.9},
+      {"special": "ARROW_DOWN", "weight": 0.9},
+      {"special": "ARROW_UP", "weight": 0.9},
+      {"special": "ARROW_RIGHT", "weight": 0.9},
+      {"special": "CLIPBOARD", "weight": 1.0},
+      {"special": "ONE_HANDED", "weight": 1.0},
+      {"special": "FLOAT_KEYBOARD", "weight": 1.0},
+      {"special": "SETTINGS", "weight": 1.0}
+    ],
+    [
+      {"char": "q", "shift_char": "Q"},
+      {"char": "w", "shift_char": "W"},
+      {"char": "e", "shift_char": "E"},
+      {"char": "r", "shift_char": "R"},
+      {"char": "t", "shift_char": "T"},
+      {"char": "y", "shift_char": "Y"},
+      {"char": "u", "shift_char": "U"},
+      {"char": "i", "shift_char": "I"},
+      {"char": "o", "shift_char": "O"},
+      {"char": "p", "shift_char": "P"}
+    ],
+    [
+      {"char": "a", "shift_char": "A"},
+      {"char": "s", "shift_char": "S"},
+      {"char": "d", "shift_char": "D"},
+      {"char": "f", "shift_char": "F"},
+      {"char": "g", "shift_char": "G"},
+      {"char": "h", "shift_char": "H"},
+      {"char": "j", "shift_char": "J"},
+      {"char": "k", "shift_char": "K"},
+      {"char": "l", "shift_char": "L"}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25},
+      {"char": "z", "shift_char": "Z"},
+      {"char": "x", "shift_char": "X"},
+      {"char": "c", "shift_char": "C"},
+      {"char": "v", "shift_char": "V"},
+      {"char": "b", "shift_char": "B"},
+      {"char": "n", "shift_char": "N"},
+      {"char": "m", "shift_char": "M"},
+      {"special": "DELETE", "weight": 1.5}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.15},
+      {"special": "SWITCH_DIGITS", "weight": 1.1},
+      {"special": "EMOJI", "weight": 0.9},
+      {"special": "GLOBE_SWITCH", "weight": 0.9},
+      {"special": "SPACE", "weight": 2.9},
+      {"special": "VOICE", "weight": 0.9},
+      {"special": "SWITCH_MORE_SYMBOLS", "weight": 1.0},
+      {"special": "ENTER", "weight": 1.4}
+    ]
+  ]
+}

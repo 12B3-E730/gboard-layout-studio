@@ -1,0 +1,55 @@
+# Proprietary APK inputs & built outputs (never commit)
+*.apk
+*.apks
+*.aab
+*.idsig
+*.so
+
+# Signing keys, certificates & secrets
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+
+# Patcher workspaces, builds, extracted & compiled Gboard resources
+patcher_workspace/
+builds/
+compiled/
+extracted/
+
+# Decompiled proprietary Gboard reference classes & dumps
+reference/
+Laigv/
+Lamzj/
+
+# Compiled DEX/Java/Python artifacts & caches
+dex/*.dex
+dex/*.class
+dex/.hooks_cache/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Imported stock layout dump at repo root
+bn-IN.json
+
+# Device screenshots, logs, crash dumps & temporary files
+sizing problem/
+*.log
+dumpState*
+*.tmp
+*.bak
+*.swp
+*.swo
+*~
+
+# IDE & OS metadata
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,66 @@
+{
+  "name": "uk_10_custom_keycodes",
+  "language": "en-UK",
+  "variant": "uk_10_custom_keycodes",
+  "display_name": "UK 10: Keycodes & Snippets",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "colour", "label": "colour", "keycode": "PLAIN_TEXT", "intention": "COMMIT"},
+      {"char": "favour", "label": "favour", "keycode": "PLAIN_TEXT", "intention": "COMMIT"},
+      {"char": "cheers ", "label": "cheers", "keycode": "PLAIN_TEXT", "intention": "COMMIT"},
+      {"char": "£", "keycode": "POUND", "intention": "COMMIT"},
+      {"char": "@", "keycode": "AT", "intention": "COMMIT"},
+      {"char": "=", "keycode": "EQUALS", "intention": "COMMIT"},
+      {"char": "Home", "label": "Home", "keycode": "MOVE_HOME", "intention": "COMMIT"},
+      {"char": "End", "label": "End", "keycode": "MOVE_END", "intention": "COMMIT"},
+      {"char": "PgUp", "label": "Pg↑", "keycode": "PAGE_UP", "intention": "COMMIT"},
+      {"char": "PgDn", "label": "Pg↓", "keycode": "PAGE_DOWN", "intention": "COMMIT"}
+    ],
+    [
+      {"char": "q", "shift_char": "Q", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "w", "shift_char": "W", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "e", "shift_char": "E", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "r", "shift_char": "R", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "t", "shift_char": "T", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "y", "shift_char": "Y", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "u", "shift_char": "U", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "i", "shift_char": "I", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "o", "shift_char": "O", "keycode": "ALPHABET", "intention": "DECODE"},
+      {"char": "p", "shift_char": "P", "keycode": "ALPHABET", "intention": "DECODE"}
+    ],
+    [
+      {"char": "a", "shift_char": "A"},
+      {"char": "s", "shift_char": "S"},
+      {"char": "d", "shift_char": "D"},
+      {"char": "f", "shift_char": "F"},
+      {"char": "g", "shift_char": "G"},
+      {"char": "h", "shift_char": "H"},
+      {"char": "j", "shift_char": "J"},
+      {"char": "k", "shift_char": "K"},
+      {"char": "l", "shift_char": "L"}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25},
+      {"char": "z", "shift_char": "Z"},
+      {"char": "x", "shift_char": "X"},
+      {"char": "c", "shift_char": "C"},
+      {"char": "v", "shift_char": "V"},
+      {"char": "b", "shift_char": "B"},
+      {"char": "n", "shift_char": "N"},
+      {"char": "m", "shift_char": "M"},
+      {"special": "DELETE", "weight": 1.5}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.2},
+      {"special": "SWITCH_ALPHA", "weight": 1.1},
+      {"char": ",", "keycode": "COMMA", "intention": "COMMIT", "weight": 0.9},
+      {"special": "SPACE", "weight": 3.5},
+      {"char": ".", "keycode": "PERIOD", "intention": "COMMIT", "weight": 0.9},
+      {"special": "ENTER", "weight": 1.4}
+    ]
+  ]
+}

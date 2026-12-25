@@ -1,0 +1,40 @@
+{
+  "name": "uk_09_numpad_basic",
+  "language": "en-UK",
+  "variant": "uk_09_numpad_basic",
+  "display_name": "UK 09: Number Pad (No Shift)",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinNumberKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "NONE",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "1", "popup": ["¹", "½", "⅓", "¼"]},
+      {"char": "2", "popup": ["²", "⅔"]},
+      {"char": "3", "popup": ["³", "¾"]},
+      {"char": "£", "popup": ["€", "$", "¥", "₹"]},
+      {"special": "DELETE", "weight": 1.2}
+    ],
+    [
+      {"char": "4"},
+      {"char": "5"},
+      {"char": "6"},
+      {"char": "+", "popup": ["-", "±", "*"]},
+      {"special": "TAB", "weight": 1.2}
+    ],
+    [
+      {"char": "7"},
+      {"char": "8"},
+      {"char": "9"},
+      {"char": "/", "popup": ["×", "÷", "%"]},
+      {"char": "=", "popup": ["≠", "≈"]}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.2},
+      {"char": "0", "popup": ["°", "‰"]},
+      {"char": ".", "popup": [","]},
+      {"special": "SPACE", "weight": 1.5},
+      {"special": "ENTER", "weight": 1.3}
+    ]
+  ]
+}

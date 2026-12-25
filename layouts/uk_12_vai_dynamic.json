@@ -1,0 +1,122 @@
+{
+  "name": "uk_12_vai_dynamic",
+  "language": "en-GB",
+  "variant": "uk_12_vai_dynamic",
+  "display_name": "UK 12: Built-in Dynamic (Vai)",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "dynamic_layout": "vai",
+  "rows": [
+    [
+      {"char": "ꕉ"},
+      {"char": "ꕌ"},
+      {"char": "ꕎ"},
+      {"char": "ꕐ"},
+      {"char": "ꕑ"},
+      {"char": "ꕒ"},
+      {"char": "ꕔ"},
+      {"char": "ꕗ"},
+      {"char": "ꕪ"},
+      {"char": "ꕬ"}
+    ],
+    [
+      {
+        "char": "ꕊ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue70a",
+        "dynamic_samples": {"ꕉ": "ꕊ", "ꕌ": "ꕍ", "ꕎ": "ꕏ", "ꕔ": "ꕕ", "ꕪ": "ꕫ", "ꕋ": "ꕋ"}
+      },
+      {
+        "char": "ꔁ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue707",
+        "dynamic_samples": {"ꕉ": "ꔁ", "ꕎ": "ꔄ"}
+      },
+      {
+        "char": "ꔥ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue70f",
+        "dynamic_samples": {"ꕉ": "ꔥ", "ꕌ": "ꔧ", "ꕎ": "ꔩ"}
+      },
+      {
+        "char": "ꕲ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue70b",
+        "dynamic_samples": {"ꕉ": "ꕲ", "ꕎ": "ꕵ"}
+      },
+      {
+        "char": "ꖖ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue70c",
+        "dynamic_samples": {"ꕉ": "ꖖ", "ꕌ": "ꖘ", "ꕎ": "ꖚ"}
+      },
+      {
+        "char": "ꖻ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue70d",
+        "dynamic_samples": {"ꕉ": "ꖻ", "ꕌ": "ꖾ", "ꕎ": "ꗀ", "ꕗ": "ꗈ", "ꕋ": "ꖼ"}
+      },
+      {
+        "char": "ꗢ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue708",
+        "dynamic_samples": {"ꕉ": "ꗢ", "ꕌ": "ꗥ", "ꕎ": "ꗧ", "ꕔ": "ꗭ", "ꕗ": "ꗰ", "ꕬ": "ꘅ"}
+      },
+      {
+        "char": "ꔀ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue700",
+        "dynamic_samples": {"ꕉ": "ꔀ", "ꕌ": "ꔂ", "ꕎ": "ꔃ", "ꕐ": "ꔅ", "ꕑ": "ꔆ", "ꕒ": "ꔇ"}
+      },
+      {
+        "char": "ꔤ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue701",
+        "dynamic_samples": {"ꕉ": "ꔤ", "ꕌ": "ꔦ", "ꕎ": "ꔨ", "ꕐ": "ꔪ", "ꕑ": "ꔫ", "ꕒ": "ꔬ"}
+      },
+      {
+        "char": "ꕱ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue702",
+        "dynamic_samples": {"ꕉ": "ꕱ", "ꕌ": "ꕳ", "ꕎ": "ꕴ", "ꕐ": "ꕶ", "ꕑ": "ꕷ", "ꕒ": "ꕸ"}
+      }
+    ],
+    [
+      {
+        "char": "ꖕ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue703",
+        "dynamic_samples": {"ꕉ": "ꖕ", "ꕌ": "ꖗ", "ꕎ": "ꖙ", "ꕐ": "ꖛ", "ꕑ": "ꖜ", "ꕒ": "ꖝ"}
+      },
+      {
+        "char": "ꖺ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue704",
+        "dynamic_samples": {"ꕉ": "ꖺ", "ꕌ": "ꖽ", "ꕎ": "ꖿ", "ꕐ": "ꗁ", "ꕑ": "ꗂ", "ꕒ": "ꗃ"}
+      },
+      {
+        "char": "ꗡ",
+        "label": "\u00a0",
+        "dynamic_trigger": "\ue706",
+        "dynamic_samples": {"ꕉ": "ꗡ", "ꕌ": "ꗤ", "ꕎ": "ꗦ", "ꕐ": "ꗨ", "ꕑ": "ꗩ", "ꕒ": "ꗪ"}
+      },
+      {"char": "ꕋ"},
+      {"char": "ꕓ"},
+      {"char": "ꕖ"},
+      {"char": "ꕘ"},
+      {"char": "ꘋ"},
+      {"special": "DELETE", "weight": 2.0, "slide_left": "DELETE_WORD"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.5},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": ",", "weight": 1.0},
+      {"special": "SPACE", "weight": 3.0},
+      {"char": "ꘌ", "intention": "COMMIT", "weight": 1.0},
+      {"char": ".", "popup": [",", "?", "!", "꘍", "꘎", "꘏"], "weight": 1.0},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ]
+}

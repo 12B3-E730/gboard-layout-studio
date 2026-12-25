@@ -1,0 +1,59 @@
+{
+  "name": "mec'atu",
+  "language": "en-UK",
+  "variant": "conlang",
+  "display_name": "Conlang",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      { "char": "p", "shift_char": "P", "weight": 1.25 },
+      { "char": "t", "shift_char": "T", "weight": 1.25 },
+      { "char": "k", "shift_char": "K", "weight": 1.25 },
+      { "char": "c", "shift_char": "C", "weight": 1.25 },
+      { "char": "b", "shift_char": "B", "weight": 1.25 },
+      { "char": "d", "shift_char": "D", "weight": 1.25 },
+      { "char": "g", "shift_char": "G", "weight": 1.25 },
+      { "char": "j", "shift_char": "J", "weight": 1.25 }
+    ],
+    [
+      { "char": "f", "shift_char": "F", "weight": 1.25 },
+      { "char": "s", "shift_char": "S", "weight": 1.25 },
+      { "char": "x", "shift_char": "X", "weight": 1.25 },
+      { "char": "z", "shift_char": "Z", "weight": 1.25 },
+      { "char": "p'", "shift_char": "P'", "label": "p'", "weight": 1.25 },
+      { "char": "t'", "shift_char": "T'", "label": "t'", "weight": 1.25 },
+      { "char": "k'", "shift_char": "K'", "label": "k'", "weight": 1.25 },
+      { "char": "c'", "shift_char": "C'", "label": "c'", "weight": 1.25 }
+    ],
+    [
+      { "char": "m", "shift_char": "M", "weight": 1.0 },
+      { "char": "n", "shift_char": "N", "weight": 1.0 },
+      { "char": "m'", "shift_char": "M'", "label": "m'", "weight": 1.0 },
+      { "char": "n'", "shift_char": "N'", "label": "n'", "weight": 1.0 },
+      { "char": "h", "shift_char": "H", "weight": 1.0 },
+      { "char": "y", "shift_char": "Y", "weight": 1.0 },
+      { "char": "r", "shift_char": "R", "weight": 1.0 },
+      { "char": "l", "shift_char": "L", "weight": 1.0 },
+      { "char": "w", "shift_char": "W", "weight": 1.0 },
+      { "char": "_", "label": "_", "weight": 1.0 }
+    ],
+    [
+      { "special": "SHIFT", "weight": 1.5 },
+      { "special": "SWITCH_SYMBOLS", "weight": 1.25 },
+      { "char": "'", "label": "'", "weight": 1.0 },
+      { "special": "SPACE", "weight": 3.5 },
+      { "char": ".", "popup": [",", "?", "!"], "weight": 1.0 },
+      { "special": "DELETE", "weight": 1.5 }
+    ],
+    [
+      { "special": "GLOBE_SWITCH", "weight": 1.25 },
+      { "special": "EMOJI", "weight": 1.25 },
+      { "special": "SPACE", "weight": 5.5 },
+      { "special": "ENTER", "weight": 2.0 }
+    ]
+  ]
+}
+

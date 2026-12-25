@@ -1,0 +1,55 @@
+{
+  "name": "uk_02_popups",
+  "language": "en-UK",
+  "variant": "uk_02_popups",
+  "display_name": "UK 02: Popups & Splitter",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q", "popup": ["1", "!", "£", "€", "$", "¥", "₹"]},
+      {"char": "w", "shift_char": "W", "popup": ["2", "ŵ", "ẁ", "ẃ", "ẅ"]},
+      {"char": "e", "shift_char": "E", "popup": ["3", "é", "è", "ê", "ë", "ē"], "popup_labels": ["3", "é ac", "è gr", "ê cf", "ë um", "ē mc"], "popup_keycode": "ALPHABET", "popup_intention": ["COMMIT", "DECODE", "DECODE", "DECODE", "DECODE", "DECODE"]},
+      {"char": "r", "shift_char": "R", "popup": ["4", "®", "ŕ", "ř"]},
+      {"char": "t", "shift_char": "T", "popup": ["5", "þ", "ť", "™"]},
+      {"char": "y", "shift_char": "Y", "popup": ["6", "ý", "ŷ", "ÿ", "¥"]},
+      {"char": "u", "shift_char": "U", "popup": ["7", "ú", "ù", "û", "ü", "ū"], "popup_keycode": "ALPHABET", "popup_intention": "C,D,D,D,D,D"},
+      {"char": "i", "shift_char": "I", "popup": ["8", "í", "ì", "î", "ï", "ī"], "popup_keycode": "ALPHABET"},
+      {"char": "o", "shift_char": "O", "popup": ["9", "ó", "ò", "ô", "ö", "œ", "ø"], "popup_keycode": "ALPHABET"},
+      {"char": "p", "shift_char": "P", "popup": ["0", "π", "§", "¶"]}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "popup": ["à", "á", "â", "ä", "æ", "å"], "popup_keycode": "ALPHABET"},
+      {"char": "s", "shift_char": "S", "popup": ["$", "£", "€", "§", "ß", "ś", "š"]},
+      {"char": "d", "shift_char": "D", "popup": ["ð", "ď", "đ", "°"]},
+      {"char": "f", "shift_char": "F", "popup": ["ƒ", "£"]},
+      {"char": "g", "shift_char": "G", "popup": ["ğ", "ĝ", "ġ", "ģ"]},
+      {"char": "h", "shift_char": "H", "popup": ["ĥ", "ħ"]},
+      {"char": "j", "shift_char": "J", "popup": ["ĵ"]},
+      {"char": "k", "shift_char": "K", "popup": ["ķ", "ĸ"]},
+      {"char": "l", "shift_char": "L", "popup": ["£", "ł", "ľ", "ĺ", "ļ"]}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25},
+      {"char": "z", "shift_char": "Z", "popup": ["ź", "ž", "ż"]},
+      {"char": "x", "shift_char": "X", "popup": ["×", "✕"]},
+      {"char": "c", "shift_char": "C", "popup": ["ç", "ć", "č", "©", "¢"]},
+      {"char": "v", "shift_char": "V", "popup": ["✓", "√"]},
+      {"char": "b", "shift_char": "B", "popup": ["•", "₿"]},
+      {"char": "n", "shift_char": "N", "popup": ["ñ", "ń", "ň", "ŋ"]},
+      {"char": "m", "shift_char": "M", "popup": ["µ", "—", "™"]},
+      {"special": "DELETE", "weight": 1.5}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": ",", "shift_char": ";", "popup": [";", "|", "‚", "„", ","]},
+      {"special": "SPACE", "weight": 3.8},
+      {"char": "'", "shift_char": "\"", "popup": ["‘", "’", "“", "”", "`"]},
+      {"char": ".", "shift_char": ":", "popup": [",", ";", ":", "…", "!", "?", "-"]},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ]
+}

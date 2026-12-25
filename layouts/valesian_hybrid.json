@@ -1,0 +1,61 @@
+{
+  "name": "velesian_hybrid",
+  "language": "en",
+  "variant": "velesian_hybrid",
+  "display_name": "Velesian (Latin-Cyrillic)",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "я", "shift_char": "Я", "alt_char": "1", "popup": ["1", "ꙗ"]},
+      {"char": "в", "shift_char": "В", "alt_char": "2", "popup": ["2", "w", "ў"]},
+      {"char": "е", "shift_char": "Е", "alt_char": "3", "popup": ["3", "ё", "э", "є"]},
+      {"char": "р", "shift_char": "Р", "alt_char": "4", "popup": ["4", "r", "ҏ"]},
+      {"char": "т", "shift_char": "Т", "alt_char": "5", "popup": ["5", "þ", "ҭ"]},
+      {"char": "ы", "shift_char": "Ы", "alt_char": "6", "popup": ["6", "y", "ү"]},
+      {"char": "у", "shift_char": "У", "alt_char": "7", "popup": ["7", "u", "ю", "ұ"]},
+      {"char": "и", "shift_char": "И", "alt_char": "8", "popup": ["8", "i", "й", "ї"]},
+      {"char": "о", "shift_char": "О", "alt_char": "9", "popup": ["9", "o", "ө", "ӧ"]},
+      {"char": "п", "shift_char": "П", "alt_char": "0", "popup": ["0", "p", "ҧ"]}
+    ],
+    [
+      {"char": "а", "shift_char": "А", "alt_char": "@", "popup": ["a", "ä", "ӕ"]},
+      {"char": "с", "shift_char": "С", "alt_char": "#", "popup": ["s", "ш", "щ", "ҫ"]},
+      {"char": "д", "shift_char": "Д", "alt_char": "$", "popup": ["d", "ð", "ђ"]},
+      {"char": "ф", "shift_char": "Ф", "alt_char": "%", "popup": ["f", "ѳ"]},
+      {"char": "г", "shift_char": "Г", "alt_char": "&", "popup": ["g", "ґ", "ғ", "ҕ"]},
+      {"char": "h", "shift_char": "H", "alt_char": "-", "popup": ["х", "һ", "ħ"]},
+      {"char": "j", "shift_char": "J", "alt_char": "+", "popup": ["ж", "ј", "җ"]},
+      {"char": "к", "shift_char": "К", "alt_char": "(", "popup": ["k", "қ", "ҝ"]},
+      {"char": "л", "shift_char": "Л", "alt_char": ")", "popup": ["l", "љ", "ӆ"]}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25, "slide_up": "CAPS_LOCK"},
+      {"char": "з", "shift_char": "З", "alt_char": "!", "popup": ["z", "ž", "ҙ"]},
+      {"char": "x", "shift_char": "X", "alt_char": "\"", "popup": ["ks", "ѯ"]},
+      {"char": "ц", "shift_char": "Ц", "alt_char": "'", "popup": ["c", "ч", "ћ", "ҷ"]},
+      {"char": "v", "shift_char": "V", "alt_char": ":", "popup": ["ѵ"]},
+      {"char": "б", "shift_char": "Б", "alt_char": ";", "popup": ["b", "ъ"]},
+      {"char": "н", "shift_char": "Н", "alt_char": "/", "popup": ["n", "њ", "ң"]},
+      {"char": "м", "shift_char": "М", "alt_char": "?", "popup": ["m", "ь"]},
+      {"special": "DELETE", "weight": 1.5, "slide_left": "DELETE_WORD"}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": "ь", "shift_char": "Ъ", "alt_char": "~", "popup": ["ѣ", "ѫ"]},
+      {"special": "SPACE", "weight": 4.0},
+      {"char": ",", "shift_char": ";", "popup": ["«", "„"]},
+      {"char": ".", "shift_char": ":", "popup": ["»", "“", "…"]},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ],
+  "conditions": [
+    {
+      "if": "device=\"tablet\" device_size=\"large\"",
+      "scaling": 1.15
+    }
+  ]
+}

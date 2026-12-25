@@ -1,0 +1,682 @@
+package com.custom.gboard.ui;
+
+import android.content.ClipData;
+import android.content.Context;
+import android.content.DialogInterface;
+import android.graphics.drawable.Drawable;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.DragEvent;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import com.custom.gboard.StudioKeyboardController;
+import com.custom.gboard.StudioLayoutModel.LayoutSpec;
+import com.custom.gboard.StudioStore;
+import com.custom.gboard.StudioSubtypeMux;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+public final class StudioHomeView extends LinearLayout {
+
+    public interface Listener {
+        void onEditLayout(LayoutSpec spec);
+        void onActivateLayout(LayoutSpec spec);
+        void onToggleActivated(LayoutSpec spec);
+        void onTogglePin(LayoutSpec spec);
+        void onSetQuickBarMode(String mode);
+        void onReorderEnabled(List<String> newOrder);
+        void onTestLayout(LayoutSpec spec);
+        void onBindAutoRule(LayoutSpec spec);
+        void onRemoveAutoRule(String ruleKey);
+        void onCreateNewLayout(String templateKind);
+        void onOpenStockImporter();
+        void onImportFromFile();
+        void onImportFromPaste();
+        void onExportJson(LayoutSpec spec);
+        void onExportMoshiJson(LayoutSpec spec);
+        void onExportXmlZip(LayoutSpec spec);
+        void onShareJson(LayoutSpec spec);
+        void onDuplicateLayout(LayoutSpec spec);
+        void onDeleteLayout(LayoutSpec spec);
+        void onOpenImeSettings();
+        void onOpenImePicker();
+    }
+
+    private static final int FILTER_ALL = 0;
+    private static final int FILTER_ACTIVE = 1;
+    private static final int FILTER_PINNED = 2;
+
+    private final StudioUiTheme theme;
+    private final Listener listener;
+    private final LinearLayout statusBannerSlot;
+    private final LinearLayout homeTabBar;
+    private final LinearLayout layoutsSection;
+    private final LinearLayout rulesSection;
+    private final LinearLayout toolRow;
+    private final LinearLayout searchWrap;
+    private final TextView compactHdrLabel;
+    private final LinearLayout filterBar;
+    private final LinearLayout listContainer;
+    private final EditText searchBox;
+    private final View clearSearchBtn;
+
+    private List<LayoutSpec> allLayouts = new ArrayList<>();
+    private StudioStore.StudioIndex currentIndex;
+    private int homeTab = 0; // 0=Layouts, 1=Quick Bar & Rules
+    private int filterMode = FILTER_ALL;
+
+    public StudioHomeView(Context ctx, StudioUiTheme theme, Listener listener) {
+        super(ctx);
+        this.theme = theme;
+        this.listener = listener;
+        setOrientation(VERTICAL);
+        setBackgroundColor(theme.bgPage);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setLayoutParams(new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(VERTICAL);
+        int p = theme.dp(14);
+        body.setPadding(p, theme.dp(10), p, p);
+        scroll.addView(body);
+        addView(scroll);
+
+        // Top compact header + segmented switch
+        statusBannerSlot = new LinearLayout(ctx);
+        statusBannerSlot.setOrientation(VERTICAL);
+        body.addView(statusBannerSlot);
+
+        homeTabBar = new LinearLayout(ctx);
+        homeTabBar.setOrientation(HORIZONTAL);
+        LayoutParams htlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        htlp.topMargin = theme.dp(8);
+        htlp.bottomMargin = theme.dp(10);
+        body.addView(homeTabBar, htlp);
+
+        // Tab 0: Layouts Browser
+        layoutsSection = new LinearLayout(ctx);
+        layoutsSection.setOrientation(VERTICAL);
+
+        toolRow = new LinearLayout(ctx);
+        toolRow.setOrientation(HORIZONTAL);
+        toolRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        compactHdrLabel = theme.label(ctx, "Saved Keyboards", 13.5f, true, theme.textSecondary);
+        compactHdrLabel.setVisibility(GONE);
+        toolRow.addView(compactHdrLabel, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        searchWrap = new LinearLayout(ctx);
+        searchWrap.setOrientation(HORIZONTAL);
+        searchWrap.setGravity(Gravity.CENTER_VERTICAL);
+        searchWrap.setBackground(theme.surfaceDrawable(theme.bgSurfaceAlt, 28f, 0, 0f));
+        searchWrap.setPadding(theme.dp(14), theme.dp(4), theme.dp(6), theme.dp(4));
+
+        ImageView searchIv = theme.makeIcon(ctx, "search", 18, theme.textSecondary, "S");
+        LayoutParams sivLp = new LayoutParams(theme.dp(18), theme.dp(18));
+        sivLp.rightMargin = theme.dp(6);
+        searchWrap.addView(searchIv, sivLp);
+
+        searchBox = new EditText(ctx);
+        searchBox.setHint("Search layouts...");
+        searchBox.setSingleLine(true);
+        searchBox.setTextSize(13.5f);
+        searchBox.setTextColor(theme.textPrimary);
+        searchBox.setHintTextColor(theme.textSecondary);
+        searchBox.setBackground(null);
+        searchBox.setPadding(0, theme.dp(5), 0, theme.dp(5));
+        searchWrap.addView(searchBox, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        clearSearchBtn = theme.iconButton(ctx, "close", "X", 24, 0, theme.textSecondary, 0, new OnClickListener() {
+            @Override public void onClick(View v) { searchBox.setText(""); }
+        });
+        clearSearchBtn.setVisibility(GONE);
+        searchWrap.addView(clearSearchBtn);
+
+        LayoutParams swLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        swLp.rightMargin = theme.dp(8);
+        toolRow.addView(searchWrap, swLp);
+
+        TextView newBtn = theme.actionChip(ctx, "add", "New", true, new OnClickListener() {
+            @Override public void onClick(View v) { showCreateOrImportMenu(); }
+        });
+        newBtn.setPadding(theme.dp(14), theme.dp(9), theme.dp(16), theme.dp(9));
+        toolRow.addView(newBtn);
+        LayoutParams trlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trlp.bottomMargin = theme.dp(8);
+        layoutsSection.addView(toolRow, trlp);
+
+        filterBar = new LinearLayout(ctx);
+        filterBar.setOrientation(HORIZONTAL);
+        LayoutParams fblp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fblp.topMargin = theme.dp(8);
+        fblp.bottomMargin = theme.dp(8);
+        layoutsSection.addView(filterBar, fblp);
+
+        listContainer = new LinearLayout(ctx);
+        listContainer.setOrientation(VERTICAL);
+        layoutsSection.addView(listContainer);
+        body.addView(layoutsSection);
+
+        // Tab 1: Quick Bar & Auto-Rules
+        rulesSection = new LinearLayout(ctx);
+        rulesSection.setOrientation(VERTICAL);
+        body.addView(rulesSection);
+
+        searchBox.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                clearSearchBtn.setVisibility(s != null && s.length() > 0 ? VISIBLE : GONE);
+                renderLayouts();
+            }
+            @Override public void afterTextChanged(Editable s) {}
+        });
+    }
+
+    public void refresh(List<LayoutSpec> layouts, StudioStore.StudioIndex idx) {
+        this.allLayouts = layouts != null ? layouts : new ArrayList<LayoutSpec>();
+        this.currentIndex = idx;
+        renderStatusBanner();
+        renderHomeTabBar();
+        layoutsSection.setVisibility(homeTab == 0 ? VISIBLE : GONE);
+        rulesSection.setVisibility(homeTab == 1 ? VISIBLE : GONE);
+        if (homeTab == 0) {
+            renderFilterBar();
+            renderLayouts();
+        } else {
+            renderSwitcherAndRules();
+        }
+    }
+
+    private void renderStatusBanner() {
+        Context ctx = getContext();
+        statusBannerSlot.removeAllViews();
+
+        String kbErr = StudioKeyboardController.getRecentErrors();
+        String muxErr = StudioSubtypeMux.getRecentErrors();
+        boolean hasErrors = (kbErr != null && !kbErr.isEmpty()) || (muxErr != null && !muxErr.isEmpty());
+
+        String pkg = ctx.getPackageName();
+        String enabledImes = "";
+        String defaultIme = "";
+        try {
+            enabledImes = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ENABLED_INPUT_METHODS);
+            defaultIme = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD);
+        } catch (Throwable ignored) {}
+        boolean isEnabled = enabledImes != null && enabledImes.contains(pkg + "/");
+        boolean isSelected = defaultIme != null && defaultIme.startsWith(pkg + "/");
+
+        if (isEnabled && isSelected && !hasErrors) {
+            statusBannerSlot.setVisibility(GONE);
+            return;
+        }
+        statusBannerSlot.setVisibility(VISIBLE);
+
+        if (hasErrors) {
+            final StringBuilder diag = new StringBuilder();
+            if (muxErr != null && !muxErr.isEmpty()) {
+                diag.append("Subtype Mux:\n").append(muxErr).append("\n\n");
+            }
+            if (kbErr != null && !kbErr.isEmpty()) {
+                diag.append("Keyboard Runtime:\n").append(kbErr);
+            }
+            String preview = !StudioKeyboardController.getLastError().isEmpty()
+                ? StudioKeyboardController.getLastError()
+                : StudioSubtypeMux.getLastError();
+            LinearLayout errCard = theme.card(ctx, 12);
+            errCard.setBackground(theme.roundRect(theme.warnBg, 12f, theme.border, 0.8f));
+            errCard.addView(theme.label(ctx, "Recent runtime error: " + preview, 12f, true, theme.warnText));
+            Button detailsBtn = theme.button(ctx, "View Diagnostics", false);
+            detailsBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    new android.app.AlertDialog.Builder(getContext())
+                        .setTitle("Studio Diagnostics")
+                        .setMessage(diag.toString().trim())
+                        .setPositiveButton("Close", null)
+                        .show();
+                }
+            });
+            LayoutParams dlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.topMargin = theme.dp(6);
+            errCard.addView(detailsBtn, dlp);
+            LayoutParams elp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!isEnabled || !isSelected) elp.bottomMargin = theme.dp(8);
+            statusBannerSlot.addView(errCard, elp);
+        }
+
+        if (isEnabled && isSelected) {
+            return;
+        }
+
+        LinearLayout card = theme.card(ctx, 12);
+        card.setBackground(theme.roundRect(theme.warnBg, 12f, theme.border, 0.8f));
+        card.addView(theme.label(
+            ctx,
+            !isEnabled ? "Enable this Gboard APK in System Settings to use custom layouts." : "Select this Gboard APK as your active keyboard.",
+            12.5f,
+            true,
+            theme.warnText
+        ));
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(HORIZONTAL);
+        LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = theme.dp(8);
+        Button enableBtn = theme.button(ctx, "Enable Keyboard", !isEnabled);
+        enableBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { listener.onOpenImeSettings(); }
+        });
+        Button pickBtn = theme.button(ctx, "Select Input Method", isEnabled);
+        pickBtn.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { listener.onOpenImePicker(); }
+        });
+        LayoutParams b1 = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        b1.rightMargin = theme.dp(6);
+        row.addView(enableBtn, b1);
+        row.addView(pickBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(row, rlp);
+        statusBannerSlot.addView(card);
+    }
+
+    private void renderHomeTabBar() {
+        Context ctx = getContext();
+        homeTabBar.removeAllViews();
+        int ruleCount = currentIndex != null ? currentIndex.autoRules.size() : 0;
+        LinearLayout track = theme.segmentedTrack(ctx);
+        String[] labels = {
+            "Layouts (" + allLayouts.size() + ")",
+            "Auto-Rules" + (ruleCount > 0 ? " (" + ruleCount + ")" : "")
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int ti = i;
+            TextView tab = theme.segmentedTab(ctx, i == 0 ? "keyboard" : "tune", labels[i], homeTab == i, new OnClickListener() {
+                @Override public void onClick(View v) {
+                    homeTab = ti;
+                    refresh(allLayouts, currentIndex);
+                }
+            });
+            LayoutParams lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i == 0) lp.rightMargin = theme.dp(3);
+            track.addView(tab, lp);
+        }
+        homeTabBar.addView(track, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void renderFilterBar() {
+        Context ctx = getContext();
+        filterBar.removeAllViews();
+        boolean hasQuery = searchBox.getText() != null && searchBox.getText().length() > 0;
+        boolean showControls = allLayouts.size() >= 5 || hasQuery;
+        searchWrap.setVisibility(showControls ? VISIBLE : GONE);
+        compactHdrLabel.setVisibility(showControls ? GONE : VISIBLE);
+        if (!showControls) {
+            filterMode = FILTER_ALL;
+            filterBar.setVisibility(GONE);
+            return;
+        }
+        filterBar.setVisibility(VISIBLE);
+        int enabledCnt = 0;
+        int pinnedCnt = currentIndex != null ? currentIndex.pinnedIds.size() : 0;
+        if (currentIndex != null) enabledCnt = StudioStore.resolveEnabledLayouts(ctx, currentIndex).size();
+        String[] names = {
+            "All (" + allLayouts.size() + ")",
+            "In Bar (" + enabledCnt + ")",
+            "Pinned (" + pinnedCnt + ")"
+        };
+        for (int i = 0; i < names.length; i++) {
+            final int fi = i;
+            TextView pill = theme.pillButton(ctx, names[i], filterMode == i);
+            LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = theme.dp(6);
+            pill.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    filterMode = fi;
+                    renderFilterBar();
+                    renderLayouts();
+                }
+            });
+            filterBar.addView(pill, lp);
+        }
+    }
+
+    private void showCreateOrImportMenu() {
+        Context ctx = getContext();
+        List<StudioUiTheme.ActionOption> opts = new ArrayList<>();
+        opts.add(new StudioUiTheme.ActionOption(
+            "keyboard", "New QWERTY Full Feature", "Complete 4-row layout with popups and symbols", true,
+            new Runnable() { @Override public void run() { listener.onCreateNewLayout("qwerty"); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "auto_awesome", "New Programmer Colemak", "Coding symbols, brackets, and developer row", false,
+            new Runnable() { @Override public void run() { listener.onCreateNewLayout("programmer_colemak"); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "tune", "New Compact Numpad", "Focused numeric & mathematical layout", false,
+            new Runnable() { @Override public void run() { listener.onCreateNewLayout("numpad"); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "add", "New Blank 4-Row Layout", "Empty grid ready for custom keys", false,
+            new Runnable() { @Override public void run() { listener.onCreateNewLayout("blank"); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "palette", "Clone Stock Gboard Layout", "Pick any built-in Gboard language/symbol layout", false,
+            new Runnable() { @Override public void run() { listener.onOpenStockImporter(); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "export", "Import JSON File", "Load a .json keyboard file from device storage", false,
+            new Runnable() { @Override public void run() { listener.onImportFromFile(); } }
+        ));
+        opts.add(new StudioUiTheme.ActionOption(
+            "copy", "Paste JSON Text", "Paste layout JSON directly from clipboard", false,
+            new Runnable() { @Override public void run() { listener.onImportFromPaste(); } }
+        ));
+        theme.showActionSheet(ctx, "Create or Import Layout", "Choose a starting template or import a file.", opts);
+    }
+
+    private void renderLayouts() {
+        Context ctx = getContext();
+        listContainer.removeAllViews();
+
+        String q = searchBox.getText() != null ? searchBox.getText().toString().trim().toLowerCase(Locale.ROOT) : "";
+        String activeId = currentIndex != null ? currentIndex.activeLayoutId : "";
+
+        List<LayoutSpec> filtered = new ArrayList<>();
+        for (LayoutSpec s : allLayouts) {
+            boolean isActive = s.studioId.equals(activeId);
+            boolean isEnabled = currentIndex != null && currentIndex.enabledIds.contains(s.studioId);
+            boolean isPinned = currentIndex != null && currentIndex.pinnedIds.contains(s.studioId);
+            if (filterMode == FILTER_ACTIVE && !(isActive || isEnabled)) continue;
+            if (filterMode == FILTER_PINNED && !isPinned) continue;
+            if (!q.isEmpty()) {
+                String hay = (s.displayName + " " + s.variant + " " + s.language + " " + s.studioId).toLowerCase(Locale.ROOT);
+                if (!hay.contains(q)) continue;
+            }
+            filtered.add(s);
+        }
+
+        if (filtered.isEmpty()) {
+            LinearLayout empty = theme.card(ctx, 22);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            View badgeIcon = theme.iconButton(ctx, "keyboard", "KB", 44, theme.accentTonalBg, theme.accentTonalText, 0, null);
+            LayoutParams eIlp = new LayoutParams(theme.dp(44), theme.dp(44));
+            eIlp.bottomMargin = theme.dp(8);
+            empty.addView(badgeIcon, eIlp);
+            TextView eTitle = theme.label(ctx, "No matching layouts", 15f, true, theme.textPrimary);
+            eTitle.setGravity(Gravity.CENTER);
+            empty.addView(eTitle);
+            TextView eSub = theme.label(ctx, "Create from templates or clone any stock Gboard keyboard.", 12.5f, false, theme.textSecondary);
+            eSub.setGravity(Gravity.CENTER);
+            LayoutParams sLp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sLp.topMargin = theme.dp(4);
+            sLp.bottomMargin = theme.dp(12);
+            empty.addView(eSub, sLp);
+            empty.addView(theme.actionChip(ctx, "add", "Create or Import", true, new OnClickListener() {
+                @Override public void onClick(View v) { showCreateOrImportMenu(); }
+            }));
+            listContainer.addView(empty);
+            return;
+        }
+
+        for (final LayoutSpec spec : filtered) {
+            boolean isActive = spec.studioId.equals(activeId);
+            boolean isEnabled = currentIndex != null && currentIndex.enabledIds.contains(spec.studioId);
+            boolean isPinned = currentIndex != null && currentIndex.pinnedIds.contains(spec.studioId);
+
+            LinearLayout card = theme.card(ctx, 13);
+            card.setBackground(theme.pressableRect(
+                theme.bgSurface,
+                theme.bgKeySelected,
+                16f,
+                isActive ? theme.accent : theme.border,
+                isActive ? 1.5f : 0.7f
+            ));
+            card.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { listener.onEditLayout(spec); }
+            });
+            LayoutParams clp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.bottomMargin = theme.dp(10);
+
+            // Top Row: Name + Status Pill + Pin + More
+            LinearLayout top = new LinearLayout(ctx);
+            top.setOrientation(HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+
+            LinearLayout nameCol = new LinearLayout(ctx);
+            nameCol.setOrientation(VERTICAL);
+            String title = (spec.displayName != null && !spec.displayName.isEmpty()) ? spec.displayName : spec.variant;
+            TextView titleTv = theme.label(ctx, title, 15.5f, true, theme.textPrimary);
+            titleTv.setMaxLines(1);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            nameCol.addView(titleTv);
+
+            int keyTotal = 0;
+            for (List<?> r : spec.rows) keyTotal += r.size();
+            StringBuilder meta = new StringBuilder();
+            meta.append(spec.language).append(" • ").append(spec.rows.size()).append("r/").append(keyTotal).append("k");
+            if (spec.altPages != null && !spec.altPages.isEmpty()) {
+                meta.append(" • +").append(spec.altPages.size()).append("p");
+            }
+            if (spec.dynamicLayout != null && !spec.dynamicLayout.isEmpty()) {
+                meta.append(" • dyn:").append(spec.dynamicLayout);
+            } else if (spec.dynamicRules != null && spec.dynamicRules.length() > 0) {
+                meta.append(" • dynamic");
+            }
+            TextView subTv = theme.label(ctx, meta.toString(), 11.5f, false, theme.textSecondary);
+            subTv.setMaxLines(1);
+            subTv.setEllipsize(TextUtils.TruncateAt.END);
+            nameCol.addView(subTv);
+            top.addView(nameCol, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (isActive) {
+                TextView activePill = theme.badge(ctx, "ACTIVE", theme.okBg, theme.okText);
+                LayoutParams aplp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                aplp.leftMargin = theme.dp(6);
+                top.addView(activePill, aplp);
+            } else {
+                TextView barPill = theme.badge(
+                    ctx,
+                    isEnabled ? "In Bar \u2713" : "+ Bar",
+                    isEnabled ? theme.accentTonalBg : theme.bgSurfaceAlt,
+                    isEnabled ? theme.accentTonalText : theme.textSecondary
+                );
+                barPill.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4));
+                barPill.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) { listener.onToggleActivated(spec); }
+                });
+                LayoutParams oplp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                oplp.leftMargin = theme.dp(6);
+                top.addView(barPill, oplp);
+            }
+
+            View pinBtn = theme.iconButton(
+                ctx,
+                isPinned ? "unpin" : "pin",
+                isPinned ? "*" : "o",
+                30,
+                isPinned ? theme.warnBg : theme.bgSurfaceAlt,
+                isPinned ? theme.warnText : theme.textSecondary,
+                theme.border,
+                new OnClickListener() {
+                    @Override public void onClick(View v) { listener.onTogglePin(spec); }
+                }
+            );
+            LayoutParams ilp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ilp.leftMargin = theme.dp(2);
+            top.addView(pinBtn, ilp);
+
+            final View moreBtn = theme.iconButton(ctx, "more", "...", 30, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+                @Override public void onClick(View v) { showCardMenu(v, spec, isActive, isEnabled); }
+            });
+            top.addView(moreBtn, ilp);
+            card.addView(top);
+
+            // Compact legible keyboard silhouette preview inside card
+            LinearLayout miniPrev = theme.buildMiniKeyboardPreview(ctx, spec);
+            LayoutParams mplp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mplp.topMargin = theme.dp(8);
+            card.addView(miniPrev, mplp);
+
+            // Bottom Uniform 2-Button Action Row: Primary Edit + Test Live / Use Now
+            LinearLayout btns = new LinearLayout(ctx);
+            btns.setOrientation(HORIZONTAL);
+            LayoutParams blp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            blp.topMargin = theme.dp(9);
+
+            TextView editBtn = theme.actionChip(ctx, "edit", "Edit", true, new OnClickListener() {
+                @Override public void onClick(View v) { listener.onEditLayout(spec); }
+            });
+            editBtn.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+            LayoutParams ebLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            ebLp.rightMargin = theme.dp(6);
+            btns.addView(editBtn, ebLp);
+
+            TextView secBtn = theme.actionChip(
+                ctx,
+                isActive ? "keyboard" : "check",
+                isActive ? "Test" : "Use Now",
+                false,
+                new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (isActive) listener.onTestLayout(spec);
+                        else listener.onActivateLayout(spec);
+                    }
+                }
+            );
+            secBtn.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+            btns.addView(secBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+
+            card.addView(btns, blp);
+            listContainer.addView(card, clp);
+        }
+    }
+
+    private void renderSwitcherAndRules() {
+        Context ctx = getContext();
+        rulesSection.removeAllViews();
+        if (currentIndex == null) return;
+
+        // App / Field Auto-Switch Rules Card
+        LinearLayout ruleCard = theme.card(ctx, 14);
+        LayoutParams rclp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+
+        LinearLayout hdr = new LinearLayout(ctx);
+        hdr.setOrientation(HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView rt = theme.sectionTitle(ctx, "App & Input Auto-Switch Rules");
+        rt.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(rt);
+        TextView addRuleBtn = theme.actionChip(ctx, "add", "Add Rule", true, new OnClickListener() {
+            @Override public void onClick(View v) { showPickLayoutForRuleDialog(); }
+        });
+        hdr.addView(addRuleBtn);
+        ruleCard.addView(hdr);
+
+        ruleCard.addView(theme.label(ctx, "Automatically switches layout for matching apps (pkg:) or input types (password, email, uri, number, phone, multiline).", 12f, false, theme.textSecondary));
+
+        if (currentIndex.autoRules.isEmpty()) {
+            TextView none = theme.label(ctx, "No auto-switch rules configured yet.", 12.5f, false, theme.textSecondary);
+            none.setPadding(0, theme.dp(10), 0, theme.dp(4));
+            ruleCard.addView(none);
+        } else {
+            for (final Map.Entry<String, String> en : currentIndex.autoRules.entrySet()) {
+                LayoutSpec target = findById(en.getValue());
+                String tname = target != null ? target.displayName : en.getValue();
+                LinearLayout rrow = new LinearLayout(ctx);
+                rrow.setOrientation(HORIZONTAL);
+                rrow.setGravity(Gravity.CENTER_VERTICAL);
+                rrow.setBackground(theme.roundRect(theme.bgPage, 10f, theme.border, 0.7f));
+                rrow.setPadding(theme.dp(10), theme.dp(7), theme.dp(8), theme.dp(7));
+                LayoutParams rrp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rrp.topMargin = theme.dp(6);
+
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(VERTICAL);
+                col.addView(theme.label(ctx, en.getKey(), 12.5f, true, theme.accent));
+                col.addView(theme.label(ctx, "-> " + tname, 12f, false, theme.textPrimary));
+                rrow.addView(col, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                rrow.addView(theme.iconButton(ctx, "delete", "X", 28, theme.errorBg, theme.errorText, 0, new OnClickListener() {
+                    @Override public void onClick(View v) { listener.onRemoveAutoRule(en.getKey()); }
+                }));
+                ruleCard.addView(rrow, rrp);
+            }
+        }
+        rulesSection.addView(ruleCard, rclp);
+    }
+
+    private void showPickLayoutForRuleDialog() {
+        Context ctx = getContext();
+        if (allLayouts.isEmpty()) return;
+        List<StudioUiTheme.ActionOption> opts = new ArrayList<>();
+        String activeId = currentIndex != null ? currentIndex.activeLayoutId : "";
+        for (int i = 0; i < allLayouts.size(); i++) {
+            final LayoutSpec s = allLayouts.get(i);
+            String title = s.displayName != null && !s.displayName.isEmpty() ? s.displayName : s.variant;
+            opts.add(new StudioUiTheme.ActionOption(
+                "keyboard", title, s.language + " \u2022 " + s.variant, s.studioId.equals(activeId),
+                new Runnable() { @Override public void run() { listener.onBindAutoRule(s); } }
+            ));
+        }
+        theme.showActionSheet(ctx, "Select Target Layout for Rule", "Choose which keyboard activates for the auto-rule.", opts);
+    }
+
+    private void showCardMenu(View anchor, final LayoutSpec spec, boolean isActive, boolean isEnabled) {
+        List<StudioUiTheme.MenuOption> opts = new ArrayList<>();
+        opts.add(new StudioUiTheme.MenuOption("edit", "Edit Layout", false, false, new Runnable() {
+            @Override public void run() { listener.onEditLayout(spec); }
+        }));
+        if (!isActive) {
+            opts.add(new StudioUiTheme.MenuOption("check", "Set as Primary", false, false, new Runnable() {
+                @Override public void run() { listener.onActivateLayout(spec); }
+            }));
+        }
+        opts.add(new StudioUiTheme.MenuOption(
+            isEnabled ? "close" : "add",
+            isEnabled ? "Remove from Switcher Bar" : "Add to Switcher Bar",
+            isEnabled, false, new Runnable() {
+                @Override public void run() { listener.onToggleActivated(spec); }
+            }
+        ));
+        opts.add(new StudioUiTheme.MenuOption("copy", "Duplicate", false, false, new Runnable() {
+            @Override public void run() { listener.onDuplicateLayout(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("tune", "Set App / Type Auto-Rule", false, false, new Runnable() {
+            @Override public void run() { listener.onBindAutoRule(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("export", "Export Clean JSON", false, false, new Runnable() {
+            @Override public void run() { listener.onExportJson(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("export", "Export Moshi JSON", false, false, new Runnable() {
+            @Override public void run() { listener.onExportMoshiJson(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("export", "Export Gboard XML ZIP", false, false, new Runnable() {
+            @Override public void run() { listener.onExportXmlZip(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("share", "Share JSON", false, false, new Runnable() {
+            @Override public void run() { listener.onShareJson(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("delete", "Delete Layout", false, true, new Runnable() {
+            @Override public void run() { listener.onDeleteLayout(spec); }
+        }));
+        theme.showActionMenu(getContext(), anchor, opts);
+    }
+
+    private LayoutSpec findById(String studioId) {
+        if (studioId == null) return null;
+        for (LayoutSpec s : allLayouts) {
+            if (studioId.equals(s.studioId)) return s;
+        }
+        return null;
+    }
+}

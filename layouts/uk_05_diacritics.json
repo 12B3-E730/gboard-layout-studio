@@ -1,0 +1,56 @@
+{
+  "name": "uk_05_diacritics",
+  "language": "en-UK",
+  "variant": "uk_05_diacritics",
+  "display_name": "UK 05: Dotted Diacritics",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "◌́", "intention": "DECODE", "popup": ["◌́", "◌̋", "◌́"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̀", "intention": "DECODE", "popup": ["◌̀", "◌̏"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̂", "intention": "DECODE", "popup": ["◌̂", "◌̌", "◌̭"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̈", "intention": "DECODE", "popup": ["◌̈", "◌̤", "◌̇"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̃", "intention": "DECODE", "popup": ["◌̃", "◌̰", "◌͠◌"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̄", "intention": "DECODE", "popup": ["◌̄", "◌̠", "◌̱"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̊", "intention": "DECODE", "popup": ["◌̊", "◌̥", "°"], "popup_keycode": "ALPHABET", "popup_intention": "D,D,C"},
+      {"char": "◌̧", "intention": "DECODE", "popup": ["◌̧", "◌̨", "◌̣"], "popup_keycode": "ALPHABET"},
+      {"char": "◌̌", "intention": "DECODE", "popup": ["◌̌", "◌̆", "◌̯"], "popup_keycode": "ALPHABET"},
+      {"char": "◌", "intention": "COMMIT", "label": "◌"}
+    ],
+    [
+      {"char": "a", "shift_char": "A", "popup": ["◌́", "◌̀", "◌̂", "◌̈", "◌̃", "◌̊"], "popup_keycode": "ALPHABET"},
+      {"char": "s", "shift_char": "S", "popup": ["◌́", "◌̌", "ß"]},
+      {"char": "d", "shift_char": "D"},
+      {"char": "f", "shift_char": "F"},
+      {"char": "g", "shift_char": "G"},
+      {"char": "h", "shift_char": "H"},
+      {"char": "j", "shift_char": "J"},
+      {"char": "k", "shift_char": "K"},
+      {"char": "l", "shift_char": "L"}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25},
+      {"char": "q", "shift_char": "Q"},
+      {"char": "w", "shift_char": "W"},
+      {"char": "e", "shift_char": "E"},
+      {"char": "r", "shift_char": "R"},
+      {"char": "t", "shift_char": "T"},
+      {"char": "y", "shift_char": "Y"},
+      {"char": "u", "shift_char": "U"},
+      {"special": "DELETE", "weight": 1.5}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"char": "i", "shift_char": "I"},
+      {"char": "o", "shift_char": "O"},
+      {"char": "p", "shift_char": "P"},
+      {"special": "SPACE", "weight": 3.0},
+      {"char": "c", "shift_char": "C"},
+      {"char": "n", "shift_char": "N"},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ]
+}

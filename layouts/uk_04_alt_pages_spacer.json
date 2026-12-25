@@ -1,0 +1,150 @@
+{
+  "name": "uk_04_alt_pages_spacer",
+  "language": "en-UK",
+  "variant": "uk_04_alt_pages_spacer",
+  "display_name": "UK 04: Pages & Spacers",
+  "keyboard_class": "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard",
+  "initial_states": "LOCK_KEYBOARD",
+  "session_states": "CAPS_LOCK",
+  "candidate_text_size_ratio": 1.0,
+  "rows": [
+    [
+      {"char": "q", "shift_char": "Q"},
+      {"char": "w", "shift_char": "W"},
+      {"char": "e", "shift_char": "E"},
+      {"char": "r", "shift_char": "R"},
+      {"char": "t", "shift_char": "T"},
+      {"char": "y", "shift_char": "Y"},
+      {"char": "u", "shift_char": "U"},
+      {"char": "i", "shift_char": "I"},
+      {"char": "o", "shift_char": "O"},
+      {"char": "p", "shift_char": "P"}
+    ],
+    [
+      {"char": "a", "shift_char": "A"},
+      {"char": "s", "shift_char": "S"},
+      {"char": "d", "shift_char": "D"},
+      {"char": "f", "shift_char": "F"},
+      {"char": "g", "shift_char": "G"},
+      {"char": "h", "shift_char": "H"},
+      {"char": "j", "shift_char": "J"},
+      {"char": "k", "shift_char": "K"},
+      {"char": "l", "shift_char": "L"}
+    ],
+    [
+      {"special": "SHIFT", "weight": 1.25},
+      {"special": "SWITCH_SUB_CATEGORY", "label": "1/3", "data": "SUB_CATEGORY_2", "weight": 1.1},
+      {"char": "z", "shift_char": "Z"},
+      {"char": "x", "shift_char": "X"},
+      {"char": "c", "shift_char": "C"},
+      {"char": "v", "shift_char": "V"},
+      {"char": "b", "shift_char": "B"},
+      {"char": "n", "shift_char": "N"},
+      {"char": "m", "shift_char": "M"},
+      {"special": "DELETE", "weight": 1.4}
+    ],
+    [
+      {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+      {"special": "GLOBE_SWITCH", "weight": 1.0},
+      {"char": ",", "shift_char": ";"},
+      {"special": "SPACE", "weight": 3.8},
+      {"char": "£", "shift_char": "€"},
+      {"char": ".", "shift_char": ":"},
+      {"special": "ENTER", "weight": 1.5}
+    ]
+  ],
+  "alt_pages": {
+    "SUB_CATEGORY_2": [
+      [
+        {"char": "i"},
+        {"char": "y"},
+        {"spacer": true},
+        {"char": "ɨ"},
+        {"char": "ʉ"},
+        {"spacer": true},
+        {"char": "ɯ"},
+        {"char": "u"},
+        {"char": "ɪ"},
+        {"char": "ʊ"}
+      ],
+      [
+        {"char": "e"},
+        {"char": "ø"},
+        {"spacer": true},
+        {"char": "ɘ"},
+        {"char": "ə"},
+        {"char": "ɵ"},
+        {"spacer": true},
+        {"char": "ɤ"},
+        {"char": "o"}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "2/3", "data": "SUB_CATEGORY_3", "weight": 1.1},
+        {"char": "ɛ"},
+        {"char": "ɜ"},
+        {"char": "æ"},
+        {"char": "ʌ"},
+        {"char": "ɔ"},
+        {"char": "ɑ"},
+        {"char": "ɒ"},
+        {"special": "DELETE", "weight": 1.4}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "/"},
+        {"special": "SPACE", "weight": 3.8},
+        {"char": "ˈ", "popup": ["ˌ", "ː"]},
+        {"char": "."},
+        {"special": "ENTER", "weight": 1.5}
+      ]
+    ],
+    "SUB_CATEGORY_3": [
+      [
+        {"char": "£"},
+        {"char": "€"},
+        {"char": "¥"},
+        {"spacer": true},
+        {"char": "§"},
+        {"char": "¶"},
+        {"spacer": true},
+        {"char": "©"},
+        {"char": "®"},
+        {"char": "™"}
+      ],
+      [
+        {"char": "±"},
+        {"char": "×"},
+        {"char": "÷"},
+        {"char": "≈"},
+        {"spacer": true},
+        {"char": "≠"},
+        {"char": "≤"},
+        {"char": "≥"},
+        {"char": "∞"}
+      ],
+      [
+        {"special": "SHIFT", "weight": 1.25},
+        {"special": "SWITCH_SUB_CATEGORY", "label": "3/3", "data": "SUB_CATEGORY_1", "weight": 1.1},
+        {"char": "←"},
+        {"char": "↑"},
+        {"char": "↓"},
+        {"char": "→"},
+        {"spacer": true},
+        {"char": "°"},
+        {"char": "‰"},
+        {"special": "DELETE", "weight": 1.4}
+      ],
+      [
+        {"special": "SWITCH_SYMBOLS", "weight": 1.25},
+        {"special": "GLOBE_SWITCH", "weight": 1.0},
+        {"char": "—"},
+        {"special": "SPACE", "weight": 3.8},
+        {"char": "•"},
+        {"char": "…"},
+        {"special": "ENTER", "weight": 1.5}
+      ]
+    ]
+  }
+}
