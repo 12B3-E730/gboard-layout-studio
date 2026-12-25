@@ -396,6 +396,11 @@
     .locals 25
 
     move-object/from16 v0, p0
+    if-nez v0, :has_base
+    const/4 v0, 0x0
+    return-object v0
+
+    :has_base
     new-instance v1, Lcom/google/android/libraries/inputmethod/metadata/KeyboardDef;
     iget-object v2, v0, Lcom/google/android/libraries/inputmethod/metadata/KeyboardDef;->e:Ljava/util/List;
     iget v4, v0, Lcom/google/android/libraries/inputmethod/metadata/KeyboardDef;->g:I
@@ -422,6 +427,15 @@
     move/from16 v7, p4
     move-wide/from16 v8, p5
     move-object/from16 v10, p7
+    if-eqz v10, :zero_persist
+    invoke-virtual {v10}, Ljava/lang/String;->isEmpty()Z
+    move-result v11
+    if-eqz v11, :keep_persist
+
+    :zero_persist
+    const-wide/16 v8, 0x0
+
+    :keep_persist
     move-wide/from16 v11, p8
 
     invoke-direct/range {v1 .. v24}, Lcom/google/android/libraries/inputmethod/metadata/KeyboardDef;-><init>(Ljava/util/List;Ljava/lang/String;IJFJLjava/lang/String;JLaftc;Lafuk;II[Lcom/google/android/libraries/inputmethod/metadata/KeyboardViewDef;[IJJLasru;Lasru;)V
@@ -1373,6 +1387,10 @@
     if-eqz p2, :commit
     if-eqz p3, :commit
     invoke-interface {p2}, Ljava/util/List;->size()I
+    move-result v4
+    invoke-interface {p3}, Ljava/util/List;->size()I
+    move-result v5
+    invoke-static {v4, v5}, Ljava/lang/Math;->min(II)I
     move-result v4
     const/4 v5, 0x0
 

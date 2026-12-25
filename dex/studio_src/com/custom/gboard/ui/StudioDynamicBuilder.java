@@ -60,6 +60,7 @@ public final class StudioDynamicBuilder {
 
     private static final Set<String> RULE_META_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
         "mode", "when_mode", "when_modes", "modes", "suffix", "suffixes", "after",
+        "suffix_regex", "match", "context_ends_with", "after_text", "replace_prefix",
         "priority", "auto_case", "keys", "set_keys", "set", "rules",
         "reset_on_space", "reset_on_enter", "clear_mode_on_type"
     ));
@@ -77,6 +78,7 @@ public final class StudioDynamicBuilder {
         public List<String> popupLabels = new ArrayList<>();
         public List<String> shiftPopups = new ArrayList<>();
         public List<String> shiftPopupLabels = new ArrayList<>();
+        public boolean replacePrefix = false;
 
         public boolean hasCoord() {
             return row >= 0 && col >= 0;
@@ -102,6 +104,7 @@ public final class StudioDynamicBuilder {
             c.popupLabels = new ArrayList<>(popupLabels);
             c.shiftPopups = new ArrayList<>(shiftPopups);
             c.shiftPopupLabels = new ArrayList<>(shiftPopupLabels);
+            c.replacePrefix = replacePrefix;
             return c;
         }
 
@@ -124,6 +127,7 @@ public final class StudioDynamicBuilder {
                 if (!popupLabels.isEmpty()) o.put("popup_labels", new JSONArray(popupLabels));
                 if (!shiftPopups.isEmpty()) o.put("shift_popups", new JSONArray(shiftPopups));
                 if (!shiftPopupLabels.isEmpty()) o.put("shift_popup_labels", new JSONArray(shiftPopupLabels));
+                if (replacePrefix) o.put("replace_prefix", true);
             } catch (Throwable ignored) {}
             return o;
         }
@@ -165,6 +169,7 @@ public final class StudioDynamicBuilder {
         public String mode = "";
         public String suffix = "";
         public List<String> suffixes = new ArrayList<>();
+        public String suffixRegex = "";
         public int priority = 0;
         public boolean autoCase = false;
         public DynTarget matchingTarget;
@@ -331,11 +336,27 @@ public final class StudioDynamicBuilder {
             String s = raw.toString();
             if (!s.isEmpty()) out.add(s);
         }
-        if (out.isEmpty()) {
-            String rx = obj.has("suffix_regex") ? obj.optString("suffix_regex", "") : obj.optString("match", "");
-            if (!rx.isEmpty()) out.add("~" + rx);
-        }
         return out;
+    }
+
+    public static String readRuleSuffixRegex(JSONObject obj) {
+        if (obj == null) return "";
+        if (obj.has("suffix_regex") && !obj.isNull("suffix_regex")) {
+            return obj.optString("suffix_regex", "");
+        }
+        if (obj.has("match") && !obj.isNull("match")) {
+            return obj.optString("match", "");
+        }
+        return "";
+    }
+
+    public static void writeRuleSuffixRegex(JSONObject obj, String regex) throws Exception {
+        if (obj == null) return;
+        obj.remove("suffix_regex");
+        obj.remove("match");
+        if (regex != null && !regex.isEmpty()) {
+            obj.put("suffix_regex", regex);
+        }
     }
 
     public static void writeRuleSuffixes(JSONObject obj, List<String> suffixes) throws Exception {
@@ -356,16 +377,82 @@ public final class StudioDynamicBuilder {
         if (raw == null) return out;
         String trimmed = raw.trim();
         if (trimmed.isEmpty()) return out;
-        if (trimmed.contains(",") || trimmed.contains(" ")) {
-            String[] parts = trimmed.split("[,\\s]+");
-            for (String p : parts) {
-                String t = p.trim();
-                if (!t.isEmpty() && !out.contains(t)) out.add(t);
+        StringBuilder cur = new StringBuilder();
+        int braceDepth = 0;
+        int bracketDepth = 0;
+        int parenDepth = 0;
+        char quote = 0;
+        boolean escaped = false;
+        int len = trimmed.length();
+        for (int i = 0; i < len; i++) {
+            char ch = trimmed.charAt(i);
+            if (escaped) {
+                cur.append(ch);
+                escaped = false;
+                continue;
             }
-        } else {
-            out.add(trimmed);
+            if (ch == '\\') {
+                cur.append(ch);
+                escaped = true;
+                continue;
+            }
+            if (quote != 0) {
+                cur.append(ch);
+                if (ch == quote) quote = 0;
+                continue;
+            }
+            if ((ch == '"' || ch == '\'') && hasMatchingQuote(trimmed, i + 1, ch)) {
+                quote = ch;
+                cur.append(ch);
+                continue;
+            }
+            if (ch == '{') {
+                braceDepth++;
+                cur.append(ch);
+            } else if (ch == '}' && braceDepth > 0) {
+                braceDepth--;
+                cur.append(ch);
+            } else if (ch == '[') {
+                bracketDepth++;
+                cur.append(ch);
+            } else if (ch == ']' && bracketDepth > 0) {
+                bracketDepth--;
+                cur.append(ch);
+            } else if (ch == '(') {
+                parenDepth++;
+                cur.append(ch);
+            } else if (ch == ')' && parenDepth > 0) {
+                parenDepth--;
+                cur.append(ch);
+            } else if (braceDepth == 0 && bracketDepth == 0 && parenDepth == 0
+                    && (ch == ',' || Character.isWhitespace(ch))) {
+                String tok = cur.toString().trim();
+                if (!tok.isEmpty() && !out.contains(tok)) out.add(tok);
+                cur.setLength(0);
+            } else {
+                cur.append(ch);
+            }
         }
+        String last = cur.toString().trim();
+        if (!last.isEmpty() && !out.contains(last)) out.add(last);
         return out;
+    }
+
+    private static boolean hasMatchingQuote(String s, int fromIdx, char quote) {
+        boolean esc = false;
+        for (int i = fromIdx; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (esc) {
+                esc = false;
+                continue;
+            }
+            if (c == '\\') {
+                esc = true;
+                continue;
+            }
+            if (c == quote) return true;
+        }
+        return false;
     }
 
     public static String formatSuffixPreview(List<String> suffixes, int maxShown) {
@@ -387,26 +474,31 @@ public final class StudioDynamicBuilder {
     public static void assignTargetToken(DynTarget t, String ref) {
         if (t == null || ref == null) return;
         String trimmed = ref.trim();
-        Matcher mc = RC_COMMA.matcher(trimmed);
-        if (mc.matches()) {
-            t.row = Integer.parseInt(mc.group(1));
-            t.col = Integer.parseInt(mc.group(2));
-            t.targetRef = "";
-            return;
-        }
-        Matcher mg = RC_GL.matcher(trimmed);
-        if (mg.matches()) {
-            t.row = Integer.parseInt(mg.group(1));
-            t.col = Integer.parseInt(mg.group(2));
-            t.targetRef = "";
-            return;
-        }
-        Matcher mh = RC_HUMAN.matcher(trimmed);
-        if (mh.matches()) {
-            t.row = Math.max(0, Integer.parseInt(mh.group(1)) - 1);
-            t.col = Math.max(0, Integer.parseInt(mh.group(2)) - 1);
-            t.targetRef = "";
-            return;
+        try {
+            Matcher mc = RC_COMMA.matcher(trimmed);
+            if (mc.matches()) {
+                t.row = Integer.parseInt(mc.group(1));
+                t.col = Integer.parseInt(mc.group(2));
+                t.targetRef = "";
+                return;
+            }
+            Matcher mg = RC_GL.matcher(trimmed);
+            if (mg.matches()) {
+                t.row = Integer.parseInt(mg.group(1));
+                t.col = Integer.parseInt(mg.group(2));
+                t.targetRef = "";
+                return;
+            }
+            Matcher mh = RC_HUMAN.matcher(trimmed);
+            if (mh.matches()) {
+                t.row = Math.max(0, Integer.parseInt(mh.group(1)) - 1);
+                t.col = Math.max(0, Integer.parseInt(mh.group(2)) - 1);
+                t.targetRef = "";
+                return;
+            }
+        } catch (NumberFormatException ignored) {
+            t.row = -1;
+            t.col = -1;
         }
         t.targetRef = trimmed;
     }
@@ -465,6 +557,7 @@ public final class StudioDynamicBuilder {
             t.popupLabels = jsonArrToList(o.optJSONArray("popup_labels"));
             t.shiftPopups = jsonArrToList(o.has("shift_popups") ? o.optJSONArray("shift_popups") : o.optJSONArray("shift_popup"));
             t.shiftPopupLabels = jsonArrToList(o.optJSONArray("shift_popup_labels"));
+            t.replacePrefix = o.optBoolean("replace_prefix", false);
             return t;
         }
         return null;
@@ -582,6 +675,7 @@ public final class StudioDynamicBuilder {
                         ref.ruleIndex = i;
                         ref.mode = readRuleMode(ro);
                         ref.suffixes = readRuleSuffixes(ro);
+                        ref.suffixRegex = readRuleSuffixRegex(ro);
                         ref.suffix = formatSuffixPreview(ref.suffixes, 3);
                         ref.priority = ro.optInt("priority", 0);
                         ref.autoCase = ro.optBoolean("auto_case", false);
@@ -609,6 +703,7 @@ public final class StudioDynamicBuilder {
                             ref.bucketKey = mName;
                             ref.mode = mName;
                             ref.suffixes = readRuleSuffixes(mo);
+                            ref.suffixRegex = readRuleSuffixRegex(mo);
                             ref.suffix = formatSuffixPreview(ref.suffixes, 3);
                             ref.matchingTarget = t;
                             ref.totalTargets = tgts.size();
@@ -707,14 +802,18 @@ public final class StudioDynamicBuilder {
             for (int i = 0; i < arr.length(); i++) list.add(arr.opt(i));
             Object moved = list.remove(fromIdx);
             list.add(toIdx, moved);
+            boolean anyPriority = false;
+            for (Object item : list) {
+                if (item instanceof JSONObject && ((JSONObject) item).optInt("priority", 0) != 0) {
+                    anyPriority = true;
+                    break;
+                }
+            }
             JSONArray next = new JSONArray();
             for (int i = 0; i < list.size(); i++) {
                 Object item = list.get(i);
-                if (item instanceof JSONObject) {
-                    JSONObject ro = (JSONObject) item;
-                    if (ro.has("priority") && ro.optInt("priority", 0) != 0) {
-                        ro.put("priority", Math.max(0, list.size() - i));
-                    }
+                if (anyPriority && item instanceof JSONObject) {
+                    ((JSONObject) item).put("priority", list.size() - i);
                 }
                 next.put(item);
             }
@@ -762,7 +861,7 @@ public final class StudioDynamicBuilder {
             for (int i = 0; i < rules.length(); i++) {
                 JSONObject r = rules.optJSONObject(i);
                 if (r == null) continue;
-                if (rule.mode.equals(readRuleMode(r)) && wantSfx.equals(readRuleSuffixes(r))) {
+                if (rule.mode.equals(readRuleMode(r)) && readRuleSuffixRegex(r).isEmpty() && wantSfx.equals(readRuleSuffixes(r))) {
                     matchRule = r;
                     break;
                 }
@@ -837,6 +936,32 @@ public final class StudioDynamicBuilder {
             for (KeySpec k : row) {
                 if (modeName.equals(k.modeToggle)) return true;
                 if (("@gl_mode:" + modeName).equals(k.dynamicTrigger)) return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasCoordRulesOrAltPages(LayoutSpec spec) {
+        if (spec == null) return false;
+        if (spec.altPages != null && !spec.altPages.isEmpty()) return true;
+        if (spec.dynamicRules != null) {
+            JSONArray rules = spec.dynamicRules.optJSONArray("rules");
+            if (rules != null) {
+                for (int i = 0; i < rules.length(); i++) {
+                    for (DynTarget t : parseRuleTargets(rules.optJSONObject(i))) {
+                        if (t.hasCoord()) return true;
+                    }
+                }
+            }
+            for (String bucket : new String[] {"modes", "after"}) {
+                JSONObject map = spec.dynamicRules.optJSONObject(bucket);
+                if (map == null) continue;
+                Iterator<String> it = map.keys();
+                while (it.hasNext()) {
+                    for (DynTarget t : parseRuleTargets(map.optJSONObject(it.next()))) {
+                        if (t.hasCoord()) return true;
+                    }
+                }
             }
         }
         return false;
@@ -1078,9 +1203,10 @@ public final class StudioDynamicBuilder {
 
     public static List<DynTarget> parseBulkBoardMappings(LayoutSpec spec, String text, boolean autoShift) {
         Map<String, DynTarget> specMap = new LinkedHashMap<>();
+        Set<String> seenLower = new LinkedHashSet<>();
         for (BulkKeyRule br : parseBulkKeyRules(text, "", autoShift, false)) {
-            // Note: parseBulkKeyRules may generate uppercase duplicate suffix; only use exact non-duplicate entries
-            if (!specMap.containsKey(br.suffix.toLowerCase(Locale.ROOT))) {
+            String low = br.suffix.toLowerCase(Locale.ROOT);
+            if (seenLower.add(low)) {
                 DynTarget t = new DynTarget();
                 t.press = br.press;
                 t.label = br.label;
@@ -1697,6 +1823,32 @@ public final class StudioDynamicBuilder {
             .show();
     }
 
+    private static void attachRuleDragDrop(
+        final Context ctx, final StudioUiTheme theme, final View card,
+        final View handle, final RuleDisplayItem item
+    ) {
+        if (handle == null || card == null || item == null || item.onReorder == null || item.dragIndex < 0) return;
+        handle.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override public boolean onLongClick(View v) {
+                ClipData cd = ClipData.newPlainText("rule_idx", String.valueOf(item.dragIndex));
+                card.startDragAndDrop(cd, new View.DragShadowBuilder(card), Integer.valueOf(item.dragIndex), 0);
+                return true;
+            }
+        });
+        card.setOnDragListener(new View.OnDragListener() {
+            @Override public boolean onDrag(View v, DragEvent event) {
+                if (event.getAction() == DragEvent.ACTION_DROP && event.getLocalState() instanceof Integer) {
+                    int fromIdx = ((Integer) event.getLocalState()).intValue();
+                    if (fromIdx != item.dragIndex) {
+                        item.onReorder.onMove(fromIdx, item.dragIndex);
+                    }
+                    return true;
+                }
+                return event.getAction() == DragEvent.ACTION_DRAG_STARTED || event.getAction() == DragEvent.ACTION_DRAG_ENTERED;
+            }
+        });
+    }
+
     /**
      * Adaptive compact layout (Section 3.3):
      * - Simple 1-to-1 rules rendered as 2-column compact pills
@@ -1723,7 +1875,16 @@ public final class StudioDynamicBuilder {
                 pill.setOrientation(LinearLayout.HORIZONTAL);
                 pill.setGravity(Gravity.CENTER_VERTICAL);
                 pill.setBackground(theme.pressableRect(theme.bgKeyDynamic, theme.bgKeySelected, 10f, theme.border, 0.7f));
-                pill.setPadding(theme.dp(8), theme.dp(6), theme.dp(6), theme.dp(6));
+                pill.setPadding(theme.dp(6), theme.dp(6), theme.dp(6), theme.dp(6));
+
+                if (item.onReorder != null && item.dragIndex >= 0) {
+                    android.widget.ImageView handle = theme.makeIcon(ctx, "drag", 14, theme.textSecondary, "::");
+                    handle.setPadding(theme.dp(1), theme.dp(3), theme.dp(3), theme.dp(3));
+                    LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(theme.dp(18), theme.dp(22));
+                    hlp.rightMargin = theme.dp(2);
+                    pill.addView(handle, hlp);
+                    attachRuleDragDrop(ctx, theme, pill, handle, item);
+                }
 
                 TextView tv = theme.label(ctx, item.pillTitle, 11.5f, true, theme.textPrimary);
                 tv.setSingleLine(true);
@@ -1779,25 +1940,7 @@ public final class StudioDynamicBuilder {
                     LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(theme.dp(24), theme.dp(26));
                     hlp.rightMargin = theme.dp(4);
                     topRow.addView(handle, hlp);
-                    handle.setOnLongClickListener(new View.OnLongClickListener() {
-                        @Override public boolean onLongClick(View v) {
-                            ClipData cd = ClipData.newPlainText("rule_idx", String.valueOf(item.dragIndex));
-                            card.startDragAndDrop(cd, new View.DragShadowBuilder(card), Integer.valueOf(item.dragIndex), 0);
-                            return true;
-                        }
-                    });
-                    card.setOnDragListener(new View.OnDragListener() {
-                        @Override public boolean onDrag(View v, DragEvent event) {
-                            if (event.getAction() == DragEvent.ACTION_DROP && event.getLocalState() instanceof Integer) {
-                                int fromIdx = ((Integer) event.getLocalState()).intValue();
-                                if (fromIdx != item.dragIndex) {
-                                    item.onReorder.onMove(fromIdx, item.dragIndex);
-                                }
-                                return true;
-                            }
-                            return event.getAction() == DragEvent.ACTION_DRAG_STARTED || event.getAction() == DragEvent.ACTION_DRAG_ENTERED;
-                        }
-                    });
+                    attachRuleDragDrop(ctx, theme, card, handle, item);
                 }
 
                 LinearLayout txtCol = new LinearLayout(ctx);
@@ -2129,6 +2272,7 @@ public final class StudioDynamicBuilder {
             ? readRuleSuffixes(curRule)
             : (initSuffix != null && !initSuffix.isEmpty() ? Collections.singletonList(initSuffix) : Collections.<String>emptyList());
         String startSfx = TextUtils.join(", ", startSfxList);
+        String startRegex = curRule != null ? readRuleSuffixRegex(curRule) : "";
         int startPri = curRule != null ? curRule.optInt("priority", 0) : 0;
         boolean startAc = curRule != null && curRule.optBoolean("auto_case", false);
 
@@ -2171,6 +2315,12 @@ public final class StudioDynamicBuilder {
         final EditText etSfx = theme.editText(ctx, "Preceding character/text", startSfx, true);
         box.addView(etSfx);
 
+        TextView lblRx = theme.label(ctx, "Trigger Suffix Regex (optional, e.g. ([aei])o$)", 11.5f, true, theme.textSecondary);
+        lblRx.setPadding(0, theme.dp(4), 0, 0);
+        box.addView(lblRx);
+        final EditText etRegex = theme.editText(ctx, "suffix_regex (distinct from literal suffix)", startRegex, true);
+        box.addView(etRegex);
+
         LinearLayout optRow = new LinearLayout(ctx);
         optRow.setOrientation(LinearLayout.HORIZONTAL);
         optRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2191,8 +2341,11 @@ public final class StudioDynamicBuilder {
         optRow.addView(etPri, plp);
         box.addView(optRow);
 
+        final boolean warnCoordShift = hasCoordRulesOrAltPages(spec);
         final CheckBox cbToggleKey = new CheckBox(ctx);
-        cbToggleKey.setText("Auto-add mode_toggle key if missing");
+        cbToggleKey.setText(warnCoordShift
+            ? "Auto-add mode_toggle key if missing (may shift coord rules / alt_pages)"
+            : "Auto-add mode_toggle key if missing");
         cbToggleKey.setTextColor(theme.accent);
         cbToggleKey.setChecked(existingRuleIdx < 0);
         box.addView(cbToggleKey);
@@ -2351,14 +2504,19 @@ public final class StudioDynamicBuilder {
                     try {
                         String m = etMode.getText() != null ? etMode.getText().toString().trim() : "";
                         String s = etSfx.getText() != null ? etSfx.getText().toString() : "";
-                        JSONObject ro = new JSONObject();
-                        ro.put("mode", m);
+                        String rx = etRegex.getText() != null ? etRegex.getText().toString() : "";
+                        JSONObject ro = curRule != null ? new JSONObject(curRule.toString()) : new JSONObject();
+                        writeRuleMode(ro, m);
+                        if (!ro.has("when_mode") && !ro.has("mode") && m.isEmpty()) ro.put("mode", "");
                         writeRuleSuffixes(ro, parseTriggerGroupText(s));
+                        writeRuleSuffixRegex(ro, rx);
+                        ro.remove("priority");
                         try {
                             int pri = Integer.parseInt(etPri.getText().toString().trim());
                             if (pri != 0) ro.put("priority", pri);
                         } catch (NumberFormatException ignored) {}
                         if (cbAutoCase.isChecked()) ro.put("auto_case", true);
+                        else ro.remove("auto_case");
                         writeRuleTargets(ro, workingTargets);
 
                         JSONObject dr = ensureDynRulesObj(spec);
@@ -2372,10 +2530,17 @@ public final class StudioDynamicBuilder {
                         } else {
                             arr.put(ro);
                         }
+                        boolean addedToggle = false;
                         if (cbToggleKey.isChecked() && !m.isEmpty()) {
-                            ensureModeToggleKeyExists(spec, m);
+                            addedToggle = ensureModeToggleKeyExists(spec, m);
                         }
                         if (onApplied != null) onApplied.onApplied("Save dynamic rule");
+                        if (addedToggle && warnCoordShift) {
+                            theme.dialog(ctx, "Check Coordinates & Sub-Pages")
+                                .setMessage("Inserted a '" + m + "' mode_toggle key into the base bottom row. Existing row/col rules or alt_pages may now be shifted — please verify them.")
+                                .setPositiveButton("OK", null)
+                                .show();
+                        }
                     } catch (Throwable t) {
                         theme.dialog(ctx, "Error").setMessage(t.getMessage()).setPositiveButton("OK", null).show();
                     }
@@ -2440,20 +2605,31 @@ public final class StudioDynamicBuilder {
                     String p = etPress.getText() != null ? etPress.getText().toString() : "";
                     List<String> pops = splitList(etPop.getText() != null ? etPop.getText().toString() : "");
                     if (p.isEmpty() && pops.isEmpty()) return;
+                    String prevPress = existing != null ? existing.press : "";
+                    String prevUpper = prevPress.isEmpty() ? "" : StudioTextUtils.smartUpper(prevPress);
                     DynTarget nt = existing != null ? existing.copy() : new DynTarget();
                     nt.row = row;
                     nt.col = col;
                     nt.targetRef = "";
                     nt.press = p;
-                    if (nt.label.isEmpty() && !p.isEmpty() && !StudioTextUtils.isPureCombiningDiacritic(p)) {
-                        nt.label = p;
+                    if (!p.isEmpty() && !StudioTextUtils.isPureCombiningDiacritic(p)) {
+                        if (nt.label.isEmpty() || nt.label.equals(prevPress)) {
+                            nt.label = p;
+                        }
+                    } else if (nt.label.equals(prevPress)) {
+                        nt.label = "";
                     }
                     nt.popups = pops;
-                    if (cbAutoShift.isChecked() && nt.shiftPress.isEmpty() && !p.isEmpty()) {
+                    if (cbAutoShift.isChecked() && !p.isEmpty()) {
                         String up = StudioTextUtils.smartUpper(p);
+                        boolean shiftWasMirror = nt.shiftPress.isEmpty() || nt.shiftPress.equals(prevUpper);
+                        boolean shiftLblWasMirror = nt.shiftLabel.isEmpty() || nt.shiftLabel.equals(prevUpper);
                         if (!up.equals(p)) {
-                            nt.shiftPress = up;
-                            nt.shiftLabel = up;
+                            if (shiftWasMirror) nt.shiftPress = up;
+                            if (shiftLblWasMirror) nt.shiftLabel = up;
+                        } else {
+                            if (shiftWasMirror && !prevUpper.equals(prevPress)) nt.shiftPress = "";
+                            if (shiftLblWasMirror && !prevUpper.equals(prevPress)) nt.shiftLabel = "";
                         }
                     }
                     mergeTargets(workingTargets, Collections.singletonList(nt));
@@ -2515,6 +2691,7 @@ public final class StudioDynamicBuilder {
                     nt.popupLabels = splitList(etPlbl.getText().toString());
                     nt.shiftPopups = splitList(etSpop.getText().toString());
                     nt.shiftPopupLabels = splitList(etSplbl.getText().toString());
+                    nt.replacePrefix = cur.replacePrefix;
                     if (existing != null) workingTargets.remove(existing);
                     mergeTargets(workingTargets, Collections.singletonList(nt));
                     onUpdated.run();

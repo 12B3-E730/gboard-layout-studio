@@ -1,6 +1,7 @@
 package com.custom.gboard.ui;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -57,6 +58,15 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     private static final int REQ_EXPORT_MOSHI_JSON = 2004;
     private static final int REQ_IMPORT_FONT = 2005;
 
+    private static final String STATE_EDITING_DRAFT = "state_editing_draft";
+    private static final String STATE_EDITOR_TAB = "state_editor_tab";
+    private static final String STATE_DIRTY = "state_dirty";
+    private static final String STATE_GUIDE_VISIBLE = "state_guide_visible";
+    private static final String STATE_PENDING_EXPORT_DRAFT = "state_pending_export_draft";
+    private static final String STATE_PENDING_EXPORT_IS_EDITING = "state_pending_export_is_editing";
+    private static final String STATE_PENDING_FONT_DRAFT = "state_pending_font_draft";
+    private static final String STATE_PENDING_FONT_IS_EDITING = "state_pending_font_is_editing";
+
     private StudioUiTheme theme;
     private FrameLayout windowOverlayRoot;
     private FrameLayout snackbarHost;
@@ -70,6 +80,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
 
     private StudioHomeView homeView;
     private boolean guideVisible = false;
+    private boolean fatalError = false;
     private LinearLayout editorSplitLayout;
     private KeyboardCanvasView canvasView;
     private KeyInspectorSheet inspectorSheet;
@@ -118,19 +129,123 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             if (getActionBar() != null) getActionBar().hide();
         } catch (Throwable ignored) {}
         try {
+            fatalError = false;
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             StudioStore.ensureInitialized(this);
             StudioSubtypeMux.syncOnStudioUiOpen(this);
             theme = StudioUiTheme.of(this);
             buildUi();
             setContentView(windowOverlayRoot);
-            handleLaunchIntent(getIntent());
+            if (savedInstanceState != null) {
+                restoreInstanceState(savedInstanceState);
+            } else {
+                handleLaunchIntent(getIntent());
+            }
         } catch (Throwable t) {
             showFatalErrorView(t);
         }
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (fatalError) return;
+        outState.putInt(STATE_EDITOR_TAB, editorTab);
+        outState.putBoolean(STATE_DIRTY, dirty);
+        outState.putBoolean(STATE_GUIDE_VISIBLE, guideVisible);
+        if (editingSpec != null) {
+            String path = writeStateDraft("editing", editingSpec);
+            if (path != null) outState.putString(STATE_EDITING_DRAFT, path);
+        }
+        if (pendingExportSpec != null) {
+            if (pendingExportSpec == editingSpec) {
+                outState.putBoolean(STATE_PENDING_EXPORT_IS_EDITING, true);
+            } else {
+                String path = writeStateDraft("pending_export", pendingExportSpec);
+                if (path != null) outState.putString(STATE_PENDING_EXPORT_DRAFT, path);
+            }
+        }
+        if (pendingFontSpec != null) {
+            if (pendingFontSpec == editingSpec) {
+                outState.putBoolean(STATE_PENDING_FONT_IS_EDITING, true);
+            } else {
+                String path = writeStateDraft("pending_font", pendingFontSpec);
+                if (path != null) outState.putString(STATE_PENDING_FONT_DRAFT, path);
+            }
+        }
+    }
+
+    private void restoreInstanceState(Bundle savedInstanceState) {
+        int savedTab = savedInstanceState.getInt(STATE_EDITOR_TAB, 0);
+        boolean savedDirty = savedInstanceState.getBoolean(STATE_DIRTY, false);
+        boolean savedGuide = savedInstanceState.getBoolean(STATE_GUIDE_VISIBLE, false);
+        LayoutSpec restored = readStateDraft(savedInstanceState.getString(STATE_EDITING_DRAFT), true);
+        if (restored != null) {
+            this.editingSpec = restored;
+            this.dirty = savedDirty;
+            this.editorTab = savedTab;
+            this.undoStack.clear();
+            this.redoStack.clear();
+            try {
+                this.preMutationJson = StudioJsonCodec.toJsonString(editingSpec, true);
+            } catch (Throwable ignored) {
+                this.preMutationJson = "";
+            }
+            canvasView.setSpec(editingSpec);
+            bindInspectorToSelection();
+            renderTopBar();
+            renderEditorSubTabs();
+            if (savedGuide) {
+                openGuideInternal(0);
+            } else {
+                applyEditorTab(savedTab);
+            }
+        } else if (savedGuide) {
+            openGuideInternal(0);
+        }
+        if (savedInstanceState.getBoolean(STATE_PENDING_EXPORT_IS_EDITING, false)) {
+            pendingExportSpec = editingSpec;
+        } else {
+            pendingExportSpec = readStateDraft(savedInstanceState.getString(STATE_PENDING_EXPORT_DRAFT), true);
+        }
+        if (savedInstanceState.getBoolean(STATE_PENDING_FONT_IS_EDITING, false)) {
+            pendingFontSpec = editingSpec;
+        } else {
+            pendingFontSpec = readStateDraft(savedInstanceState.getString(STATE_PENDING_FONT_DRAFT), true);
+        }
+    }
+
+    private String writeStateDraft(String tag, LayoutSpec spec) {
+        if (spec == null) return null;
+        try {
+            File f = new File(getCacheDir(), "studio_state_" + tag + ".json");
+            String json = StudioJsonCodec.toJsonString(spec, true);
+            try (FileOutputStream fos = new FileOutputStream(f)) {
+                fos.write(json.getBytes(StandardCharsets.UTF_8));
+            }
+            return f.getAbsolutePath();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private LayoutSpec readStateDraft(String path, boolean deleteAfter) {
+        if (path == null || path.isEmpty()) return null;
+        File f = new File(path);
+        if (!f.exists()) return null;
+        try (InputStream is = new java.io.FileInputStream(f)) {
+            return StudioJsonCodec.fromJsonString(StudioStore.readStream(is));
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (deleteAfter) {
+                try { f.delete(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     private void showFatalErrorView(Throwable t) {
+        fatalError = true;
         StringWriter sw = new StringWriter();
         t.printStackTrace(new PrintWriter(sw));
         ScrollView sv = new ScrollView(this);
@@ -159,14 +274,16 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (fatalError || homeView == null || theme == null || windowOverlayRoot == null) return;
         handleLaunchIntent(intent);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        if (fatalError) return;
         StudioKeyboardController.setLiveObserver(this);
-        if (editingSpec == null) {
+        if (editingSpec == null && homeView != null) {
             refreshHome();
         }
     }
@@ -179,6 +296,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
 
     @Override
     public void onBackPressed() {
+        if (fatalError || theme == null || windowOverlayRoot == null) {
+            super.onBackPressed();
+            return;
+        }
         if (guideVisible) {
             closeGuide();
         } else if (editingSpec != null) {
@@ -357,7 +478,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 i.addCategory(Intent.CATEGORY_OPENABLE);
                 i.setType("*/*");
-                startActivityForResult(i, REQ_IMPORT_JSON);
+                safeStartActivityForResult(i, REQ_IMPORT_JSON, "No document picker app found", false, false);
             }
             @Override public void onImportFromPaste() {
                 showPasteJsonDialog();
@@ -400,7 +521,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                     .show();
             }
             @Override public void onOpenImeSettings() {
-                startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+                safeOpenImeSettings();
             }
             @Override public void onOpenImePicker() {
                 openImePicker();
@@ -512,13 +633,30 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         });
     }
 
-    private void showGuide(int initialTab) {
+    private void showGuide(final int initialTab) {
+        if (settingsView != null && settingsView.isRawJsonDirty()) {
+            theme.dialog(this, "Unapplied JSON Changes")
+                .setMessage("Discard unapplied Raw JSON edits and open Guide?")
+                .setNeutralButton("Discard", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        settingsView.clearRawJsonDirty();
+                        openGuideInternal(initialTab);
+                    }
+                })
+                .setNegativeButton("Stay", null)
+                .show();
+            return;
+        }
+        openGuideInternal(initialTab);
+    }
+
+    private void openGuideInternal(int initialTab) {
         guideVisible = true;
         editorSubTabs.setVisibility(View.GONE);
         contentFrame.removeAllViews();
         StudioGuideView guide = new StudioGuideView(this, theme, new StudioGuideView.Listener() {
             @Override public void onCloseGuide() { closeGuide(); }
-            @Override public void onOpenImeSettings() { startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)); }
+            @Override public void onOpenImeSettings() { safeOpenImeSettings(); }
             @Override public void onOpenImePicker() { openImePicker(); }
         }, initialTab);
         contentFrame.addView(guide, new FrameLayout.LayoutParams(
@@ -529,7 +667,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     private void closeGuide() {
         guideVisible = false;
         if (editingSpec != null) {
-            showEditorTab(editorTab);
+            applyEditorTab(editorTab);
             renderTopBar();
         } else {
             showHome();
@@ -540,6 +678,8 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         guideVisible = false;
         editingSpec = null;
         dirty = false;
+        if (settingsView != null) settingsView.clearRawJsonDirty();
+        if (canvasView != null) canvasView.setSpec(null);
         undoStack.clear();
         redoStack.clear();
         editorSubTabs.setVisibility(View.GONE);
@@ -550,6 +690,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private void refreshHome() {
+        if (homeView == null) return;
         homeView.refresh(StudioStore.listLayouts(this), StudioStore.loadIndex(this));
     }
 
@@ -557,6 +698,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         this.editingSpec = spec.copy();
         this.dirty = false;
         this.editorTab = 0;
+        if (settingsView != null) settingsView.clearRawJsonDirty();
         this.undoStack.clear();
         this.redoStack.clear();
         try {
@@ -568,10 +710,27 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         bindInspectorToSelection();
         renderTopBar();
         renderEditorSubTabs();
-        showEditorTab(0);
+        applyEditorTab(0);
     }
 
-    private void showEditorTab(int idx) {
+    private void showEditorTab(final int idx) {
+        if (settingsView != null && settingsView.isRawJsonDirty() && idx != editorTab) {
+            theme.dialog(this, "Unapplied JSON Changes")
+                .setMessage("Discard unapplied Raw JSON edits and switch tab?")
+                .setNeutralButton("Discard", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        settingsView.clearRawJsonDirty();
+                        applyEditorTab(idx);
+                    }
+                })
+                .setNegativeButton("Stay", null)
+                .show();
+            return;
+        }
+        applyEditorTab(idx);
+    }
+
+    private void applyEditorTab(int idx) {
         this.editorTab = idx;
         renderEditorSubTabs();
         contentFrame.removeAllViews();
@@ -725,7 +884,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             @Override public void run() { openImePicker(); }
         }));
         opts.add(new StudioUiTheme.MenuOption("settings", "System Input Settings", false, false, new Runnable() {
-            @Override public void run() { startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)); }
+            @Override public void run() { safeOpenImeSettings(); }
         }));
         theme.showActionMenu(this, anchor, opts);
     }
@@ -794,6 +953,23 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private void saveAndApplyLive() {
+        if (editingSpec == null) return;
+        if (settingsView != null && settingsView.isRawJsonDirty()) {
+            theme.dialog(this, "Unapplied JSON Changes")
+                .setMessage("You have unapplied Raw JSON edits. Saving now will NOT include them unless you tap 'Apply JSON Changes' first.")
+                .setPositiveButton("Save Anyway", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        saveAndApplyLiveInternal();
+                    }
+                })
+                .setNegativeButton("Stay", null)
+                .show();
+            return;
+        }
+        saveAndApplyLiveInternal();
+    }
+
+    private void saveAndApplyLiveInternal() {
         if (editingSpec == null) return;
         StudioValidator.ValidationResult vr = StudioValidator.validate(editingSpec);
         StudioStore.saveLayout(this, editingSpec);
@@ -884,7 +1060,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             preMutationJson = prev;
             dirty = true;
             renderTopBar();
-            showEditorTab(editorTab);
+            applyEditorTab(editorTab);
         } catch (Throwable ignored) {}
     }
 
@@ -897,7 +1073,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             preMutationJson = next;
             dirty = true;
             renderTopBar();
-            showEditorTab(editorTab);
+            applyEditorTab(editorTab);
         } catch (Throwable ignored) {}
     }
 
@@ -911,24 +1087,47 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         inspectorSheet.bindKey(editingSpec, selected, r, c, canvasView.getActiveLayer());
     }
 
-    private void confirmLeaveEditor() {
-        if (!dirty) {
-            showHome();
+    private boolean hasUnsavedChanges() {
+        return editingSpec != null && (dirty || (settingsView != null && settingsView.isRawJsonDirty()));
+    }
+
+    private void runWithDirtyCheck(final Runnable proceed) {
+        if (!hasUnsavedChanges()) {
+            proceed.run();
+            return;
+        }
+        if (settingsView != null && settingsView.isRawJsonDirty()) {
+            theme.dialog(this, "Unapplied JSON Changes")
+                .setMessage("You have unapplied Raw JSON edits in '" + editingSpec.displayName + "'. Discard them and continue?")
+                .setNeutralButton("Discard", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        settingsView.clearRawJsonDirty();
+                        proceed.run();
+                    }
+                })
+                .setNegativeButton("Stay", null)
+                .show();
             return;
         }
         theme.dialog(this, "Unsaved Changes")
-            .setMessage("Save changes to '" + editingSpec.displayName + "' before returning home?")
+            .setMessage("Save changes to '" + editingSpec.displayName + "' before leaving?")
             .setPositiveButton("Save & Apply", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
-                    saveAndApplyLive();
-                    showHome();
+                    saveAndApplyLiveInternal();
+                    proceed.run();
                 }
             })
             .setNeutralButton("Discard", new DialogInterface.OnClickListener() {
-                @Override public void onClick(DialogInterface d, int w) { showHome(); }
+                @Override public void onClick(DialogInterface d, int w) { proceed.run(); }
             })
             .setNegativeButton("Stay", null)
             .show();
+    }
+
+    private void confirmLeaveEditor() {
+        runWithDirtyCheck(new Runnable() {
+            @Override public void run() { showHome(); }
+        });
     }
 
     private void createAndOpenTemplate(String templateKind) {
@@ -1091,6 +1290,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                 final List<StockEntry> loaded = StockLayoutImporter.listStockEntries(LayoutStudioActivity.this);
                 runOnUiThread(new Runnable() {
                     @Override public void run() {
+                        if (isFinishing() || isDestroyed() || !dlg.isShowing()) return;
                         all.clear();
                         all.addAll(loaded);
                         loadedFlag[0] = true;
@@ -1132,13 +1332,31 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         }
     }
 
+    private void safeOpenImeSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        } catch (ActivityNotFoundException e) {
+            toast("System input settings unavailable");
+        }
+    }
+
+    private void safeStartActivityForResult(Intent i, int requestCode, String errMsg, boolean clearExport, boolean clearFont) {
+        try {
+            startActivityForResult(i, requestCode);
+        } catch (ActivityNotFoundException e) {
+            if (clearExport) pendingExportSpec = null;
+            if (clearFont) pendingFontSpec = null;
+            toast(errMsg);
+        }
+    }
+
     private void launchSaveJsonSaf(LayoutSpec spec) {
         pendingExportSpec = spec;
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/json");
         i.putExtra(Intent.EXTRA_TITLE, safeSlug(spec) + ".json");
-        startActivityForResult(i, REQ_EXPORT_JSON);
+        safeStartActivityForResult(i, REQ_EXPORT_JSON, "No document picker app found", true, false);
     }
 
     private void launchSaveMoshiJsonSaf(LayoutSpec spec) {
@@ -1147,7 +1365,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/json");
         i.putExtra(Intent.EXTRA_TITLE, safeSlug(spec) + "_moshi.json");
-        startActivityForResult(i, REQ_EXPORT_MOSHI_JSON);
+        safeStartActivityForResult(i, REQ_EXPORT_MOSHI_JSON, "No document picker app found", true, false);
     }
 
     private void launchSaveZipSaf(LayoutSpec spec) {
@@ -1156,7 +1374,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/zip");
         i.putExtra(Intent.EXTRA_TITLE, safeSlug(spec) + "_glt_bundle.zip");
-        startActivityForResult(i, REQ_EXPORT_ZIP);
+        safeStartActivityForResult(i, REQ_EXPORT_ZIP, "No document picker app found", true, false);
     }
 
     private void launchImportFontSaf(LayoutSpec spec) {
@@ -1164,7 +1382,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
-        startActivityForResult(i, REQ_IMPORT_FONT);
+        safeStartActivityForResult(i, REQ_IMPORT_FONT, "No file picker app found", false, true);
     }
 
     private void shareLayoutJson(LayoutSpec spec) {
@@ -1205,43 +1423,67 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        if (fatalError || theme == null || windowOverlayRoot == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (requestCode == REQ_EXPORT_JSON || requestCode == REQ_EXPORT_MOSHI_JSON || requestCode == REQ_EXPORT_ZIP) {
+                pendingExportSpec = null;
+            } else if (requestCode == REQ_IMPORT_FONT) {
+                pendingFontSpec = null;
+            }
+            return;
+        }
         Uri uri = data.getData();
         if (requestCode == REQ_IMPORT_JSON) {
             try (InputStream is = getContentResolver().openInputStream(uri)) {
-                String raw = StudioStore.readStream(is);
-                importJsonText(raw, true);
+                if (is == null) throw new java.io.IOException("Unable to open selected file");
+                final String raw = StudioStore.readStream(is);
+                runWithDirtyCheck(new Runnable() {
+                    @Override public void run() { importJsonText(raw, true); }
+                });
             } catch (Throwable t) {
                 toast("Read failed: " + t.getMessage());
             }
         } else if (requestCode == REQ_EXPORT_JSON && pendingExportSpec != null) {
+            LayoutSpec exp = pendingExportSpec;
+            pendingExportSpec = null;
             try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                os.write(StudioJsonCodec.toJsonString(pendingExportSpec, false).getBytes(StandardCharsets.UTF_8));
+                if (os == null) throw new java.io.IOException("Unable to open destination file");
+                os.write(StudioJsonCodec.toJsonString(exp, false).getBytes(StandardCharsets.UTF_8));
                 toast("Exported JSON");
             } catch (Throwable t) {
                 toast("Export failed: " + t.getMessage());
             }
         } else if (requestCode == REQ_EXPORT_MOSHI_JSON && pendingExportSpec != null) {
+            LayoutSpec exp = pendingExportSpec;
+            pendingExportSpec = null;
             try (OutputStream os = getContentResolver().openOutputStream(uri)) {
-                os.write(StudioXmlExporter.exportMoshiJsonString(pendingExportSpec).getBytes(StandardCharsets.UTF_8));
+                if (os == null) throw new java.io.IOException("Unable to open destination file");
+                os.write(StudioXmlExporter.exportMoshiJsonString(exp).getBytes(StandardCharsets.UTF_8));
                 toast("Exported Moshi JSON");
             } catch (Throwable t) {
                 toast("Moshi export failed: " + t.getMessage());
             }
         } else if (requestCode == REQ_EXPORT_ZIP && pendingExportSpec != null) {
+            LayoutSpec exp = pendingExportSpec;
+            pendingExportSpec = null;
+            File tmp = null;
             try {
-                File tmp = File.createTempFile("exp_", ".zip", getCacheDir());
-                StudioXmlExporter.exportZipBundle(pendingExportSpec, tmp, theme != null ? theme.tokens : null);
+                tmp = File.createTempFile("exp_", ".zip", getCacheDir());
+                StudioXmlExporter.exportZipBundle(exp, tmp, theme != null ? theme.tokens : null);
                 byte[] buf = new byte[8192];
                 try (InputStream is = new java.io.FileInputStream(tmp);
                      OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new java.io.IOException("Unable to open destination file");
                     int n;
                     while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
                 }
-                tmp.delete();
                 toast("Exported Android XML + Assets ZIP");
             } catch (Throwable t) {
                 toast("ZIP export failed: " + t.getMessage());
+            } finally {
+                if (tmp != null) {
+                    try { tmp.delete(); } catch (Throwable ignored) {}
+                }
             }
         } else if (requestCode == REQ_IMPORT_FONT) {
             LayoutSpec target = pendingFontSpec != null ? pendingFontSpec : editingSpec;
@@ -1249,9 +1491,11 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             try {
                 FontEntry entry = StudioFontManager.importFontFromUri(this, uri);
                 if (target != null) {
-                    target.fontFile = entry.fontRef;
-                    target.fontName = entry.displayName;
-                    if (target == editingSpec) {
+                    boolean matchesEditing = (target == editingSpec)
+                        || (editingSpec != null && !TextUtils.isEmpty(target.studioId) && target.studioId.equals(editingSpec.studioId));
+                    if (matchesEditing) {
+                        editingSpec.fontFile = entry.fontRef;
+                        editingSpec.fontName = entry.displayName;
                         recordMutation("Import font " + entry.displayName);
                         canvasView.setSpec(editingSpec);
                         bindInspectorToSelection();
@@ -1260,9 +1504,12 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                         } else if (editorTab == 1) {
                             settingsView.bindMode(editingSpec, LayoutSettingsView.MODE_DYNAMIC);
                         }
+                    } else {
+                        target.fontFile = entry.fontRef;
+                        target.fontName = entry.displayName;
                     }
+                    toast("Applied font '" + entry.displayName + "'");
                 }
-                toast("Applied font '" + entry.displayName + "'");
             } catch (Throwable t) {
                 toast("Font import failed: " + t.getMessage());
             }
@@ -1270,36 +1517,47 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private void handleLaunchIntent(Intent intent) {
-        if (intent == null) return;
+        if (intent == null || fatalError || homeView == null || theme == null || windowOverlayRoot == null) return;
         String swId = intent.getStringExtra("switch_layout_id");
         if (swId != null && !swId.isEmpty()) {
-            LayoutSpec target = StudioStore.loadLayout(this, swId);
+            final LayoutSpec target = StudioStore.loadLayout(this, swId);
             if (target != null) {
-                StudioStore.setActiveLayout(this, target.studioId);
-                refreshHome();
-                openEditor(target);
-                toast("Activated '" + target.displayName + "'");
+                runWithDirtyCheck(new Runnable() {
+                    @Override public void run() {
+                        StudioStore.setActiveLayout(LayoutStudioActivity.this, target.studioId);
+                        refreshHome();
+                        openEditor(target);
+                        toast("Activated '" + target.displayName + "'");
+                    }
+                });
                 return;
             }
         }
         String lid = intent.getStringExtra("layout_id");
         if (lid != null && !lid.isEmpty()) {
-            LayoutSpec target = StudioStore.loadLayout(this, lid);
+            final LayoutSpec target = StudioStore.loadLayout(this, lid);
             if (target != null) {
-                openEditor(target);
+                runWithDirtyCheck(new Runnable() {
+                    @Override public void run() {
+                        openEditor(target);
+                    }
+                });
                 return;
             }
         }
         if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
             final Uri dataUri = intent.getData();
             try (InputStream is = getContentResolver().openInputStream(dataUri)) {
+                if (is == null) throw new java.io.IOException("Unable to open layout file");
                 final String raw = StudioStore.readStream(is);
                 final LayoutSpec preview = StudioJsonCodec.fromJsonString(raw);
                 theme.dialog(this, "Import Layout File?")
                     .setMessage("Import '" + preview.displayName + "' (" + preview.variant + ") into Gboard Studio?")
                     .setPositiveButton("Import & Edit", new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) {
-                            importJsonText(raw, true);
+                            runWithDirtyCheck(new Runnable() {
+                                @Override public void run() { importJsonText(raw, true); }
+                            });
                         }
                     })
                     .setNegativeButton("Cancel", null)

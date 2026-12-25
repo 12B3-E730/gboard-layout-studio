@@ -273,6 +273,17 @@ public final class StudioGuideView extends LinearLayout {
     private final LinearLayout tabBar;
     private final LinearLayout bodyContainer;
 
+    private TextView tutStepTitle;
+    private TextView tutDoneBadge;
+    private TextView[] tutStepPills;
+    private LinearLayout tutDetailCard;
+    private Button tutPrevBtn;
+    private Button tutMarkBtn;
+    private Button tutNextBtn;
+
+    private TextView[] refCatPills;
+    private LinearLayout refListSlot;
+
     public StudioGuideView(Context ctx, StudioUiTheme theme, Listener listener, int initialTab) {
         super(ctx);
         this.theme = theme;
@@ -343,20 +354,33 @@ public final class StudioGuideView extends LinearLayout {
         tabBar.addView(track, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
+    private void stylePillInPlace(TextView tv, String text, boolean active) {
+        if (tv == null) return;
+        tv.setText(text);
+        tv.setTypeface(active ? android.graphics.Typeface.DEFAULT_BOLD : android.graphics.Typeface.DEFAULT);
+        tv.setTextColor(active ? theme.onAccent : theme.textPrimary);
+        tv.setBackground(theme.interactiveSurface(
+            active ? theme.accent : theme.bgSurfaceAlt,
+            theme.bgKeySelected,
+            20f,
+            active ? 0 : theme.border,
+            active ? 0f : 0.7f
+        ));
+    }
+
     private void renderTutorial() {
         Context ctx = getContext();
-        TutorialStep step = TUTORIAL_STEPS[tutorialStep];
 
-        // Progress card
+        // Progress card (built once per tab visit so HorizontalScrollView keeps its scroll position)
         LinearLayout progCard = theme.card(ctx, 12);
-        int doneCount = Integer.bitCount(doneMask & ((1 << TUTORIAL_STEPS.length) - 1));
         LinearLayout progHdr = new LinearLayout(ctx);
         progHdr.setOrientation(HORIZONTAL);
         progHdr.setGravity(Gravity.CENTER_VERTICAL);
-        TextView titleTv = theme.sectionTitle(ctx, "Step " + (tutorialStep + 1) + " of " + TUTORIAL_STEPS.length);
-        titleTv.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        progHdr.addView(titleTv);
-        progHdr.addView(theme.badge(ctx, doneCount + "/" + TUTORIAL_STEPS.length + " done", theme.bgSurfaceAlt, theme.textSecondary));
+        tutStepTitle = theme.sectionTitle(ctx, "");
+        tutStepTitle.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        progHdr.addView(tutStepTitle);
+        tutDoneBadge = theme.badge(ctx, "", theme.bgSurfaceAlt, theme.textSecondary);
+        progHdr.addView(tutDoneBadge);
         progCard.addView(progHdr);
 
         HorizontalScrollView hs = new HorizontalScrollView(ctx);
@@ -364,19 +388,18 @@ public final class StudioGuideView extends LinearLayout {
         LinearLayout pillRow = new LinearLayout(ctx);
         pillRow.setOrientation(HORIZONTAL);
         pillRow.setPadding(0, theme.dp(8), 0, theme.dp(2));
+        tutStepPills = new TextView[TUTORIAL_STEPS.length];
         for (int i = 0; i < TUTORIAL_STEPS.length; i++) {
             final int idx = i;
-            boolean cur = (idx == tutorialStep);
-            boolean done = (doneMask & (1 << idx)) != 0;
-            String lbl = (done ? "* " : "") + (idx + 1);
-            TextView p = theme.pillButton(ctx, lbl, cur);
+            TextView p = theme.pillButton(ctx, String.valueOf(idx + 1), idx == tutorialStep);
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
                     tutorialStep = idx;
                     prefs.edit().putInt(KEY_TUTORIAL_STEP, tutorialStep).apply();
-                    render();
+                    updateTutorialStepInPlace();
                 }
             });
+            tutStepPills[i] = p;
             LayoutParams plp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             plp.rightMargin = theme.dp(6);
             pillRow.addView(p, plp);
@@ -385,146 +408,182 @@ public final class StudioGuideView extends LinearLayout {
         progCard.addView(hs);
         bodyContainer.addView(progCard);
 
-        // Active step detail card
-        LinearLayout card = theme.card(ctx, 16);
+        // Active step detail card (contents updated in place)
+        tutDetailCard = theme.card(ctx, 16);
         LayoutParams clp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.topMargin = theme.dp(10);
-        card.addView(theme.label(ctx, step.title, 17f, true, theme.textPrimary));
-        TextView sub = theme.label(ctx, step.subtitle, 13f, false, theme.textSecondary);
-        LayoutParams slp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = theme.dp(4);
-        slp.bottomMargin = theme.dp(10);
-        card.addView(sub, slp);
+        bodyContainer.addView(tutDetailCard, clp);
 
-        for (String b : step.bullets) {
-            LinearLayout bRow = new LinearLayout(ctx);
-            bRow.setOrientation(HORIZONTAL);
-            TextView dot = theme.label(ctx, "•", 14f, true, theme.accent);
-            dot.setPadding(0, 0, theme.dp(8), 0);
-            bRow.addView(dot);
-            TextView bt = theme.label(ctx, b, 13.5f, false, theme.textPrimary);
-            bt.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            bRow.addView(bt);
-            LayoutParams brlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            brlp.bottomMargin = theme.dp(8);
-            card.addView(bRow, brlp);
-        }
-
-        if (step.tip != null && !step.tip.isEmpty()) {
-            LinearLayout tipBox = new LinearLayout(ctx);
-            tipBox.setOrientation(VERTICAL);
-            tipBox.setBackground(theme.roundRect(theme.warnBg, 10f, theme.border, 0.6f));
-            int tp = theme.dp(10);
-            tipBox.setPadding(tp, tp, tp, tp);
-            tipBox.addView(theme.label(ctx, "Tip: " + step.tip, 12.2f, false, theme.warnText));
-            LayoutParams tlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = theme.dp(4);
-            card.addView(tipBox, tlp);
-        }
-
-        if (step.actionLabel != null && step.actionId != 0) {
-            final int act = step.actionId;
-            Button actBtn = theme.button(ctx, step.actionLabel, true);
-            actBtn.setOnClickListener(new OnClickListener() {
-                @Override public void onClick(View v) {
-                    if (act == 1 && listener != null) listener.onOpenImeSettings();
-                    else if (act == 2 && listener != null) listener.onOpenImePicker();
-                    else if (act == 3 && listener != null) listener.onCloseGuide();
-                }
-            });
-            LayoutParams alp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            alp.topMargin = theme.dp(12);
-            card.addView(actBtn, alp);
-        }
-
-        bodyContainer.addView(card, clp);
-
-        // Navigation row
+        // Navigation row (reused in place)
         LinearLayout nav = new LinearLayout(ctx);
         nav.setOrientation(HORIZONTAL);
         LayoutParams nlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nlp.topMargin = theme.dp(12);
 
-        Button prevBtn = theme.button(ctx, "Previous", false);
-        prevBtn.setEnabled(tutorialStep > 0);
-        prevBtn.setAlpha(tutorialStep > 0 ? 1f : 0.45f);
-        prevBtn.setOnClickListener(new OnClickListener() {
+        tutPrevBtn = theme.button(ctx, "Previous", false);
+        tutPrevBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 if (tutorialStep > 0) {
                     tutorialStep--;
                     prefs.edit().putInt(KEY_TUTORIAL_STEP, tutorialStep).apply();
-                    render();
+                    updateTutorialStepInPlace();
                 }
             }
         });
         LayoutParams p1 = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         p1.rightMargin = theme.dp(6);
-        nav.addView(prevBtn, p1);
+        nav.addView(tutPrevBtn, p1);
 
-        boolean curDone = (doneMask & (1 << tutorialStep)) != 0;
-        Button markBtn = theme.button(ctx, curDone ? "Done ✓" : "Mark Done", false);
-        markBtn.setOnClickListener(new OnClickListener() {
+        tutMarkBtn = theme.button(ctx, "Mark Done", false);
+        tutMarkBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 doneMask ^= (1 << tutorialStep);
                 prefs.edit().putInt(KEY_TUTORIAL_DONE, doneMask).apply();
-                render();
+                updateTutorialStepInPlace();
             }
         });
         LayoutParams p2 = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         p2.rightMargin = theme.dp(6);
-        nav.addView(markBtn, p2);
+        nav.addView(tutMarkBtn, p2);
 
-        boolean last = (tutorialStep >= TUTORIAL_STEPS.length - 1);
-        Button nextBtn = theme.button(ctx, last ? "Open Reference" : "Next", true);
-        nextBtn.setOnClickListener(new OnClickListener() {
+        tutNextBtn = theme.button(ctx, "Next", true);
+        tutNextBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 doneMask |= (1 << tutorialStep);
                 if (tutorialStep < TUTORIAL_STEPS.length - 1) {
                     tutorialStep++;
                     prefs.edit().putInt(KEY_TUTORIAL_STEP, tutorialStep).putInt(KEY_TUTORIAL_DONE, doneMask).apply();
+                    updateTutorialStepInPlace();
                 } else {
                     activeTab = 1;
                     prefs.edit().putInt(KEY_TUTORIAL_DONE, doneMask).apply();
+                    render();
                 }
-                render();
             }
         });
-        nav.addView(nextBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nav.addView(tutNextBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bodyContainer.addView(nav, nlp);
+
+        updateTutorialStepInPlace();
+    }
+
+    private void updateTutorialStepInPlace() {
+        Context ctx = getContext();
+        TutorialStep step = TUTORIAL_STEPS[tutorialStep];
+        int doneCount = Integer.bitCount(doneMask & ((1 << TUTORIAL_STEPS.length) - 1));
+        if (tutStepTitle != null) {
+            tutStepTitle.setText("Step " + (tutorialStep + 1) + " of " + TUTORIAL_STEPS.length);
+        }
+        if (tutDoneBadge != null) {
+            tutDoneBadge.setText(doneCount + "/" + TUTORIAL_STEPS.length + " done");
+        }
+        if (tutStepPills != null) {
+            for (int i = 0; i < tutStepPills.length; i++) {
+                boolean cur = (i == tutorialStep);
+                boolean done = (doneMask & (1 << i)) != 0;
+                stylePillInPlace(tutStepPills[i], (done ? "* " : "") + (i + 1), cur);
+            }
+        }
+        if (tutDetailCard != null) {
+            tutDetailCard.removeAllViews();
+            tutDetailCard.addView(theme.label(ctx, step.title, 17f, true, theme.textPrimary));
+            TextView sub = theme.label(ctx, step.subtitle, 13f, false, theme.textSecondary);
+            LayoutParams slp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.topMargin = theme.dp(4);
+            slp.bottomMargin = theme.dp(10);
+            tutDetailCard.addView(sub, slp);
+
+            for (String b : step.bullets) {
+                LinearLayout bRow = new LinearLayout(ctx);
+                bRow.setOrientation(HORIZONTAL);
+                TextView dot = theme.label(ctx, "•", 14f, true, theme.accent);
+                dot.setPadding(0, 0, theme.dp(8), 0);
+                bRow.addView(dot);
+                TextView bt = theme.label(ctx, b, 13.5f, false, theme.textPrimary);
+                bt.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                bRow.addView(bt);
+                LayoutParams brlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                brlp.bottomMargin = theme.dp(8);
+                tutDetailCard.addView(bRow, brlp);
+            }
+
+            if (step.tip != null && !step.tip.isEmpty()) {
+                LinearLayout tipBox = new LinearLayout(ctx);
+                tipBox.setOrientation(VERTICAL);
+                tipBox.setBackground(theme.roundRect(theme.warnBg, 10f, theme.border, 0.6f));
+                int tp = theme.dp(10);
+                tipBox.setPadding(tp, tp, tp, tp);
+                tipBox.addView(theme.label(ctx, "Tip: " + step.tip, 12.2f, false, theme.warnText));
+                LayoutParams tlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tlp.topMargin = theme.dp(4);
+                tutDetailCard.addView(tipBox, tlp);
+            }
+
+            if (step.actionLabel != null && step.actionId != 0) {
+                final int act = step.actionId;
+                Button actBtn = theme.button(ctx, step.actionLabel, true);
+                actBtn.setOnClickListener(new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (act == 1 && listener != null) listener.onOpenImeSettings();
+                        else if (act == 2 && listener != null) listener.onOpenImePicker();
+                        else if (act == 3 && listener != null) listener.onCloseGuide();
+                    }
+                });
+                LayoutParams alp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                alp.topMargin = theme.dp(12);
+                tutDetailCard.addView(actBtn, alp);
+            }
+        }
+        if (tutPrevBtn != null) {
+            tutPrevBtn.setEnabled(tutorialStep > 0);
+            tutPrevBtn.setAlpha(tutorialStep > 0 ? 1f : 0.45f);
+        }
+        if (tutMarkBtn != null) {
+            boolean curDone = (doneMask & (1 << tutorialStep)) != 0;
+            tutMarkBtn.setText(curDone ? "Done ✓" : "Mark Done");
+        }
+        if (tutNextBtn != null) {
+            boolean last = (tutorialStep >= TUTORIAL_STEPS.length - 1);
+            tutNextBtn.setText(last ? "Open Reference" : "Next");
+        }
     }
 
     private void renderReference() {
         Context ctx = getContext();
 
-        // Search input
+        // Search input (preserved across category/query changes so focus and cursor stay intact)
         EditText search = theme.editText(ctx, "Search schema, keys, commands, CJK...", refQuery, true);
-        final LinearLayout listSlot = new LinearLayout(ctx);
-        listSlot.setOrientation(VERTICAL);
+        refListSlot = new LinearLayout(ctx);
+        refListSlot.setOrientation(VERTICAL);
 
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 refQuery = s != null ? s.toString().trim() : "";
-                populateRefList(listSlot);
+                populateRefList(refListSlot);
             }
             @Override public void afterTextChanged(Editable s) {}
         });
         bodyContainer.addView(search, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Category pills
+        // Category pills (restyled in place so HorizontalScrollView keeps its scroll position)
         HorizontalScrollView hs = new HorizontalScrollView(ctx);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout cats = new LinearLayout(ctx);
         cats.setOrientation(HORIZONTAL);
         cats.setPadding(0, theme.dp(8), 0, theme.dp(8));
-        for (final String cat : REF_CATEGORIES) {
+        refCatPills = new TextView[REF_CATEGORIES.length];
+        for (int i = 0; i < REF_CATEGORIES.length; i++) {
+            final String cat = REF_CATEGORIES[i];
             TextView pill = theme.pillButton(ctx, cat, cat.equals(refCategory));
             pill.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
                     refCategory = cat;
-                    render();
+                    updateRefCategoryPillsInPlace();
+                    populateRefList(refListSlot);
                 }
             });
+            refCatPills[i] = pill;
             LayoutParams plp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             plp.rightMargin = theme.dp(6);
             cats.addView(pill, plp);
@@ -532,8 +591,15 @@ public final class StudioGuideView extends LinearLayout {
         hs.addView(cats);
         bodyContainer.addView(hs);
 
-        bodyContainer.addView(listSlot, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        populateRefList(listSlot);
+        bodyContainer.addView(refListSlot, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        populateRefList(refListSlot);
+    }
+
+    private void updateRefCategoryPillsInPlace() {
+        if (refCatPills == null) return;
+        for (int i = 0; i < REF_CATEGORIES.length && i < refCatPills.length; i++) {
+            stylePillInPlace(refCatPills[i], REF_CATEGORIES[i], REF_CATEGORIES[i].equals(refCategory));
+        }
     }
 
     private void populateRefList(LinearLayout slot) {

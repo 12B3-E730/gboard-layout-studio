@@ -157,16 +157,29 @@ public final class StudioRuleEngine {
         return false;
     }
 
+    private static boolean isWordDelimiter(int cp) {
+        return cp == ' ' || cp == '\n' || cp == '\t' || cp == '\u00a0' || cp == '\u3000';
+    }
+
     public static String advanceContext(String current, int keyCode, Object data, boolean resetOnSpace, boolean resetOnEnter) {
         String s = current != null ? current : "";
         if (keyCode == 67 || keyCode == -10133) { // DEL or DELETE_WORD
             if (keyCode == -10133) {
-                int i = s.length() - 1;
-                while (i >= 0 && s.charAt(i) == ' ') i--;
-                while (i >= 0 && s.charAt(i) != ' ') i--;
-                s = s.substring(0, i + 1);
+                int i = s.length();
+                while (i > 0) {
+                    int cp = s.codePointBefore(i);
+                    if (!isWordDelimiter(cp)) break;
+                    i -= Character.charCount(cp);
+                }
+                while (i > 0) {
+                    int cp = s.codePointBefore(i);
+                    if (isWordDelimiter(cp)) break;
+                    i -= Character.charCount(cp);
+                }
+                s = s.substring(0, i);
             } else if (!s.isEmpty()) {
-                s = s.substring(0, s.length() - 1);
+                int cp = s.codePointBefore(s.length());
+                s = s.substring(0, s.length() - Character.charCount(cp));
             }
         } else if (keyCode == -10020) { // CLEAR_ALL
             s = "";
@@ -176,14 +189,24 @@ public final class StudioRuleEngine {
             s = resetOnEnter ? "" : (s + "\n");
         } else if (data instanceof String && isTextInputKey(keyCode, data)) {
             String ds = (String) data;
-            if (ds.equals(" ") && resetOnSpace) {
-                s = "";
+            if (resetOnEnter && ds.contains("\n")) {
+                int nl = ds.lastIndexOf('\n');
+                s = (nl + 1 < ds.length()) ? ds.substring(nl + 1) : "";
+                if (resetOnSpace && s.contains(" ")) {
+                    int sp = s.lastIndexOf(' ');
+                    s = (sp + 1 < s.length()) ? s.substring(sp + 1) : "";
+                }
+            } else if (resetOnSpace && ds.contains(" ")) {
+                int sp = ds.lastIndexOf(' ');
+                s = (sp + 1 < ds.length()) ? ds.substring(sp + 1) : "";
             } else if (!ds.isEmpty()) {
                 s = s + ds;
             }
         }
-        if (s.length() > 64) {
-            s = s.substring(s.length() - 64);
+        int cpCount = s.codePointCount(0, s.length());
+        if (cpCount > 64) {
+            int startIdx = s.offsetByCodePoints(s.length(), -64);
+            s = s.substring(startIdx);
         }
         return s;
     }
@@ -221,10 +244,10 @@ public final class StudioRuleEngine {
         out.col = ov.col;
         out.viewId = ov.viewId;
         out.viewName = ov.viewName;
-        out.popups = ov.popups;
-        out.popupLabels = ov.popupLabels;
-        out.shiftPopups = ov.shiftPopups;
-        out.shiftPopupLabels = ov.shiftPopupLabels;
+        out.popups = expandCaptureArray(ov.popups, pm);
+        out.popupLabels = expandCaptureArray(ov.popupLabels, pm);
+        out.shiftPopups = expandCaptureArray(ov.shiftPopups, pm);
+        out.shiftPopupLabels = expandCaptureArray(ov.shiftPopupLabels, pm);
         out.replacePrefix = ov.replacePrefix;
         String expLabel = pm != null ? expandCaptureRefs(ov.label, pm) : ov.label;
         String expPress = pm != null ? expandCaptureRefs(ov.press, pm) : ov.press;
@@ -234,6 +257,15 @@ public final class StudioRuleEngine {
         out.shiftLabel = expSLabel;
         out.press = resolveCommitDeltaOrReplace(expPress, matchedPrefix, pm != null || ov.replacePrefix, ov.replacePrefix);
         out.shiftPress = resolveCommitDeltaOrReplace(expSPress, matchedPrefix, pm != null || ov.replacePrefix, ov.replacePrefix);
+        return out;
+    }
+
+    private static String[] expandCaptureArray(String[] arr, Matcher m) {
+        if (arr == null || m == null) return arr;
+        String[] out = new String[arr.length];
+        for (int i = 0; i < arr.length; i++) {
+            out[i] = expandCaptureRefs(arr[i], m);
+        }
         return out;
     }
 
@@ -247,6 +279,11 @@ public final class StudioRuleEngine {
             char c = tmpl.charAt(i);
             if (c == '$' && i + 1 < len) {
                 char nxt = tmpl.charAt(i + 1);
+                if (nxt == '$') {
+                    sb.append('$');
+                    i++;
+                    continue;
+                }
                 if (nxt >= '1' && nxt <= '9') {
                     int grp = nxt - '0';
                     if (grp <= m.groupCount()) {
@@ -325,8 +362,35 @@ public final class StudioRuleEngine {
         }
     }
 
+    private static volatile long sShiftBit;
+    private static volatile long sCapsBit;
+    private static volatile long sShiftLockBit;
+    private static volatile long sCapsLockBit;
+    private static volatile boolean sStateBitsResolved;
+
+    private static void ensureStateBits() {
+        if (sStateBitsResolved) return;
+        long sh = 0L;
+        long cp = 0L;
+        long shLock = 0L;
+        long cpLock = 0L;
+        try { sh = GboardBridge.parseKeyboardState("SHIFT"); } catch (Throwable ignored) {}
+        try { cp = GboardBridge.parseKeyboardState("CAPS"); } catch (Throwable ignored) {}
+        try { shLock = GboardBridge.parseKeyboardState("SHIFT_LOCK"); } catch (Throwable ignored) {}
+        try { cpLock = GboardBridge.parseKeyboardState("CAPS_LOCK"); } catch (Throwable ignored) {}
+        sShiftBit = sh != 0L ? sh : 0x1L;
+        sCapsBit = cp != 0L ? cp : 0x20000000000L;
+        sShiftLockBit = shLock;
+        sCapsLockBit = cpLock;
+        if (sh != 0L && cp != 0L) {
+            sStateBitsResolved = true;
+        }
+    }
+
     public static boolean isShiftedState(long state) {
-        return (state & 0x1L) != 0L || (state & 0x20000000000L) != 0L;
+        ensureStateBits();
+        long mask = sShiftBit | sCapsBit | sShiftLockBit | sCapsLockBit;
+        return (state & mask) != 0L;
     }
 
     public void apply(StudioHostedKeyboard kb, String mode, String context) {
@@ -341,17 +405,21 @@ public final class StudioRuleEngine {
         if (m.equals(lastAppliedMode) && ctx.equals(lastAppliedContext)) {
             return;
         }
-        lastAppliedMode = m;
-        lastAppliedContext = ctx;
 
         Map<Integer, RuleKeyOverride> matched = matchOverridesByViewId(m, ctx);
         if (matched.isEmpty()) {
             if (hasActiveOverride) {
-                hasActiveOverride = false;
                 kb.applyDynamicOverlay(null);
+                hasActiveOverride = false;
             }
+            lastAppliedMode = m;
+            lastAppliedContext = ctx;
             return;
         }
+        ensureStateBits();
+        long shiftBit = sShiftBit != 0L ? sShiftBit : 0x1L;
+        long capsBit = sCapsBit != 0L ? sCapsBit : 0x20000000000L;
+        long allShiftMask = shiftBit | capsBit | sShiftLockBit | sCapsLockBit;
         Object builder = GboardBridge.createKeyMappingBuilder();
         for (Map.Entry<Integer, RuleKeyOverride> en : matched.entrySet()) {
             int vid = en.getKey();
@@ -361,25 +429,41 @@ public final class StudioRuleEngine {
                 states = new long[] {0L};
             }
             boolean handledShift = false;
+            boolean handledCaps = false;
             for (long st : states) {
                 SoftKeyDef src = GboardBridge.getMappingSoftKey(cachedBaseMapping, vid, st);
                 if (src == null) continue;
-                boolean shifted = isShiftedState(st);
-                if (shifted) handledShift = true;
+                // Avoid overwriting unrelated page states (SUB_CATEGORY_*, ALT, etc.)
+                if (st != 0L && (st & ~allShiftMask) != 0L) {
+                    continue;
+                }
+                boolean shifted = (st & allShiftMask) != 0L;
+                if (st == shiftBit) handledShift = true;
+                if (st == capsBit) handledCaps = true;
                 SoftKeyDef transformed = transformSoftKey(src, ov, st == 0L ? false : shifted);
                 GboardBridge.addKeyMapping(builder, vid, transformed, new long[] {st});
             }
-            if (!handledShift) {
+            if (!handledShift || !handledCaps) {
                 SoftKeyDef baseSrc = GboardBridge.getMappingSoftKey(cachedBaseMapping, vid, 0L);
                 if (baseSrc != null) {
                     SoftKeyDef shSk = transformSoftKey(baseSrc, ov, true);
-                    GboardBridge.addKeyMapping(builder, vid, shSk, new long[] {0x1L, 0x20000000000L});
+                    long[] missing;
+                    if (!handledShift && !handledCaps) {
+                        missing = (shiftBit == capsBit) ? new long[] {shiftBit} : new long[] {shiftBit, capsBit};
+                    } else if (!handledShift) {
+                        missing = new long[] {shiftBit};
+                    } else {
+                        missing = new long[] {capsBit};
+                    }
+                    GboardBridge.addKeyMapping(builder, vid, shSk, missing);
                 }
             }
         }
         KeyMappingDef overlay = GboardBridge.finishKeyMapping(builder);
-        hasActiveOverride = true;
         kb.applyDynamicOverlay(overlay);
+        hasActiveOverride = true;
+        lastAppliedMode = m;
+        lastAppliedContext = ctx;
     }
 
     private SoftKeyDef transformSoftKey(SoftKeyDef baseSk, RuleKeyOverride ov, boolean shifted) {
@@ -547,7 +631,7 @@ public final class StudioRuleEngine {
             }
             JSONObject afterObj = dynObj.optJSONObject("after");
             if (afterObj != null) {
-                parseTopAfter(afterObj, "", topDefaults, spec.rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
+                parseTopAfter(afterObj, null, topDefaults, spec.rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
             }
         }
 
@@ -581,7 +665,7 @@ public final class StudioRuleEngine {
         // Expand auto_case rules without overriding explicit uppercase rules
         Map<String, Set<String>> explicitViews = new HashMap<>();
         for (CompiledRule cr : collected) {
-            String key = cr.whenMode + "\0" + cr.suffix;
+            String key = cr.whenMode + "\0" + cr.suffix + "\0" + cr.suffixRegex;
             Set<String> vs = explicitViews.get(key);
             if (vs == null) {
                 vs = new HashSet<>();
@@ -594,10 +678,12 @@ public final class StudioRuleEngine {
             if (cr.autoCase && !cr.suffix.isEmpty()) {
                 String uSuf = StudioTextUtils.smartUpper(cr.suffix);
                 if (!uSuf.equals(cr.suffix)) {
-                    Set<String> already = explicitViews.getOrDefault(cr.whenMode + "\0" + uSuf, Collections.emptySet());
+                    Set<String> already = explicitViews.getOrDefault(cr.whenMode + "\0" + uSuf + "\0" + cr.suffixRegex, Collections.emptySet());
                     CompiledRule mirror = new CompiledRule();
                     mirror.whenMode = cr.whenMode;
                     mirror.suffix = uSuf;
+                    mirror.suffixRegex = cr.suffixRegex;
+                    mirror.compiledSuffixPattern = cr.compiledSuffixPattern;
                     mirror.priority = cr.priority;
                     mirror.autoCase = false;
                     mirror.seq = seqBox[0]++;
@@ -696,7 +782,9 @@ public final class StudioRuleEngine {
             if (tgtVal instanceof JSONArray) {
                 JSONObject synth = new JSONObject();
                 try {
-                    synth.put("when_mode", forcedMode);
+                    if (forcedMode != null) {
+                        synth.put("when_mode", forcedMode);
+                    }
                     synth.put("suffix", sufVal);
                     synth.put("keys", tgtVal);
                 } catch (Exception ignored) {}
@@ -755,7 +843,8 @@ public final class StudioRuleEngine {
             parseRuleObject(dyn, kCtx, coord, topDefaults, null, rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
             return;
         }
-        String wmTop = dyn.has("when_mode") ? dyn.optString("when_mode", "") : dyn.optString("mode", "");
+        Object wmTop = (dyn.has("when_mode") && !dyn.isNull("when_mode")) ? dyn.opt("when_mode")
+            : ((dyn.has("mode") && !dyn.isNull("mode")) ? dyn.opt("mode") : "");
         String vname = "gl_key_" + coord[0] + "_" + coord[1];
         for (String sufKey : new String[] {"after", "suffixes"}) {
             if (!dyn.has(sufKey) || dyn.isNull(sufKey)) continue;
@@ -799,7 +888,7 @@ public final class StudioRuleEngine {
                                 RuleKeyOverride baseEntry = normalizeOverrideEntry(mo, vname, coord, subDefs, errOut);
                                 if (baseEntry != null) {
                                     recordEntryCoords(baseEntry, result);
-                                    addExpandedRule(mStr, mo.optString("suffix", ""), optInt(subDefs, "priority"), subDefs.optBoolean("auto_case", false), Collections.singletonList(baseEntry), collected, seqBox);
+                                    addExpandedRule(mStr, optVal(mo, "suffix"), optInt(subDefs, "priority"), subDefs.optBoolean("auto_case", false), Collections.singletonList(baseEntry), collected, seqBox);
                                 } else {
                                     errorsOut.add(kCtx + "." + mk + "['" + mStr + "'] " + errOut[0] + ".");
                                 }
@@ -842,7 +931,7 @@ public final class StudioRuleEngine {
                     continue;
                 }
                 recordEntryCoords(en, result);
-                String sufV = (ovSpec instanceof JSONObject) ? ((JSONObject) ovSpec).optString("suffix", "") : "";
+                Object sufV = (ovSpec instanceof JSONObject) ? optVal((JSONObject) ovSpec, "suffix") : "";
                 Integer priV = (ovSpec instanceof JSONObject) ? optInt((JSONObject) ovSpec, "priority") : optInt(kDefs, "priority");
                 if (priV == null) priV = optInt(kDefs, "priority");
                 boolean acV = (ovSpec instanceof JSONObject) ? ((JSONObject) ovSpec).optBoolean("auto_case", kDefs.optBoolean("auto_case", false)) : kDefs.optBoolean("auto_case", false);
@@ -870,11 +959,15 @@ public final class StudioRuleEngine {
         List<CompiledRule> collected, int[] seqBox, ExtractedRules result, List<String> errorsOut
     ) {
         Object wmRaw = forcedMode != null ? forcedMode
-            : (rule.has("when_mode") ? rule.opt("when_mode") : (rule.has("mode") ? rule.opt("mode") : defaults.optString("when_mode", "")));
-        Object sufRaw = rule.has("suffix") ? rule.opt("suffix")
-            : (rule.has("context_ends_with") ? rule.opt("context_ends_with") : rule.optString("after_text", ""));
-        String sfxRegex = rule.has("suffix_regex") ? rule.optString("suffix_regex", "")
-            : rule.optString("match", "");
+            : (rule.has("when_mode") && !rule.isNull("when_mode") ? rule.opt("when_mode")
+            : (rule.has("mode") && !rule.isNull("mode") ? rule.opt("mode")
+            : (defaults.has("when_mode") && !defaults.isNull("when_mode") ? defaults.opt("when_mode")
+            : (defaults.has("mode") && !defaults.isNull("mode") ? defaults.opt("mode") : ""))));
+        Object sufRaw = rule.has("suffix") && !rule.isNull("suffix") ? rule.opt("suffix")
+            : (rule.has("context_ends_with") && !rule.isNull("context_ends_with") ? rule.opt("context_ends_with")
+            : optVal(rule, "after_text"));
+        String sfxRegex = (rule.has("suffix_regex") && !rule.isNull("suffix_regex")) ? rule.optString("suffix_regex", "")
+            : optStr(rule, "match", "");
         Integer pri = (rule.has("priority") && !rule.isNull("priority"))
             ? Integer.valueOf(rule.optInt("priority"))
             : optInt(defaults, "priority");
@@ -1000,10 +1093,10 @@ public final class StudioRuleEngine {
                     return null;
                 }
             }
-            if (o.has("target")) ref = o.optString("target", null);
-            else if (o.has("key")) ref = o.optString("key", null);
-            else if (o.has("id")) ref = o.optString("id", null);
-            if (o.has("view")) rawView = o.optString("view", null);
+            if (o.has("target") && !o.isNull("target")) ref = o.optString("target", null);
+            else if (o.has("key") && !o.isNull("key")) ref = o.optString("key", null);
+            else if (o.has("id") && !o.isNull("id")) ref = o.optString("id", null);
+            if (o.has("view") && !o.isNull("view")) rawView = o.optString("view", null);
         } else {
             errOut[0] = "target spec must be object or string";
             return null;
@@ -1296,10 +1389,26 @@ public final class StudioRuleEngine {
         return null;
     }
 
+    private static String optStr(JSONObject o, String key, String def) {
+        if (o != null && o.has(key) && !o.isNull(key)) {
+            return o.optString(key, def);
+        }
+        return def;
+    }
+
+    private static Object optVal(JSONObject o, String key) {
+        if (o != null && o.has(key) && !o.isNull(key)) {
+            return o.opt(key);
+        }
+        return "";
+    }
+
     private static List<String> toStringList(JSONArray arr) {
         List<String> out = new ArrayList<>();
         if (arr == null) return out;
-        for (int i = 0; i < arr.length(); i++) out.add(arr.optString(i, ""));
+        for (int i = 0; i < arr.length(); i++) {
+            out.add(arr.isNull(i) ? "" : arr.optString(i, ""));
+        }
         return out;
     }
 }

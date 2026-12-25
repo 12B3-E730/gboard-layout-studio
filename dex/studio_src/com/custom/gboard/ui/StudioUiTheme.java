@@ -48,11 +48,25 @@ import java.util.Locale;
 public final class StudioUiTheme {
     public static final int TAG_SNACKBAR_HOST = 0x534E4143;
 
-    private static volatile WeakReference<Context> sLiveKbThemeCtx;
+    private static volatile WeakReference<Context> sLiveKbThemeCtxDark;
+    private static volatile WeakReference<Context> sLiveKbThemeCtxLight;
     private static volatile int sSampledDarkSig = 0;
     private static volatile int sSampledLightSig = 0;
     private static volatile boolean sSampledDark;
     private static volatile boolean sSampledLight;
+
+    private static final String[] KB_THEME_ATTR_KEYS = new String[] {
+        "kb_bg", "kb_key_char", "kb_key_dark", "kb_key_action", "kb_char_text", "kb_func_text"
+    };
+
+    private static final java.util.concurrent.ExecutorService sThemeSaveExecutor =
+        java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+            @Override public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, "gl-studio-theme-save");
+                t.setDaemon(true);
+                return t;
+            }
+        });
 
     public final boolean dark;
     public final float density;
@@ -94,6 +108,10 @@ public final class StudioUiTheme {
     private final Context liveKbCtx;
 
     private StudioUiTheme(Context ctx) {
+        this(ctx, true);
+    }
+
+    private StudioUiTheme(Context ctx, boolean allowResample) {
         this.tokens = StudioThemeTokens.get(ctx);
         Context resolvedCtx = (tokens != null && tokens.daynightThemeId != 0) ? tokens.themedContext(ctx) : ctx;
         if (resolvedCtx == null) resolvedCtx = ctx;
@@ -147,9 +165,9 @@ public final class StudioUiTheme {
         Context candidateKb = null;
         if (tokens != null && hasKbThemeAttrs(ctx, tokens)) {
             candidateKb = ctx;
-            sLiveKbThemeCtx = new WeakReference<>(ctx);
+            setLiveKbThemeCtx(this.dark, ctx);
         } else {
-            Context cached = sLiveKbThemeCtx != null ? sLiveKbThemeCtx.get() : null;
+            Context cached = getLiveKbThemeCtx(this.dark);
             if (cached != null) candidateKb = cached;
         }
         this.liveKbCtx = candidateKb;
@@ -162,7 +180,7 @@ public final class StudioUiTheme {
         int sampCharTxt = savedKb != null && savedKb[4] != 0 ? savedKb[4] : textPrimary;
         int sampFuncTxt = savedKb != null && savedKb[5] != 0 ? savedKb[5] : textSecondary;
 
-        if (candidateKb != null && tokens != null) {
+        if (allowResample && candidateKb != null && tokens != null) {
             int rBoard = sampleAttrDrawableColor(candidateKb, tokens.getKbAttr("kb_bg"), sampBoard);
             int rChar = sampleAttrDrawableColor(candidateKb, tokens.getKbAttr("kb_key_char"), sampChar);
             int rDark = sampleAttrDrawableColor(candidateKb, tokens.getKbAttr("kb_key_dark"), sampDark);
@@ -175,17 +193,20 @@ public final class StudioUiTheme {
             sampAction = rAction;
             sampCharTxt = rCharTxt;
             sampFuncTxt = rFuncTxt;
-            final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-            final boolean fDark = dark;
-            final int fBoard = sampBoard, fChar = sampChar, fDarkBg = sampDark;
-            final int fAction = sampAction, fCharTxt = sampCharTxt, fFuncTxt = sampFuncTxt;
-            Thread t = new Thread(new Runnable() {
-                @Override public void run() {
-                    StudioStore.saveKeyboardThemeColors(appCtx, fDark, fBoard, fChar, fDarkBg, fAction, fCharTxt, fFuncTxt);
-                }
-            }, "gl-studio-theme-save");
-            t.setDaemon(true);
-            t.start();
+            boolean changed = savedKb == null
+                || savedKb[0] != sampBoard || savedKb[1] != sampChar || savedKb[2] != sampDark
+                || savedKb[3] != sampAction || savedKb[4] != sampCharTxt || savedKb[5] != sampFuncTxt;
+            if (changed) {
+                final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+                final boolean fDark = dark;
+                final int fBoard = sampBoard, fChar = sampChar, fDarkBg = sampDark;
+                final int fAction = sampAction, fCharTxt = sampCharTxt, fFuncTxt = sampFuncTxt;
+                sThemeSaveExecutor.execute(new Runnable() {
+                    @Override public void run() {
+                        StudioStore.saveKeyboardThemeColors(appCtx, fDark, fBoard, fChar, fDarkBg, fAction, fCharTxt, fFuncTxt);
+                    }
+                });
+            }
         }
 
         this.kbBoardBg = sampBoard;
@@ -202,17 +223,32 @@ public final class StudioUiTheme {
         this.bgKeySelected = blendColor(kbKeyCharBg, accent, 0.24f);
     }
 
+    private static Context getLiveKbThemeCtx(boolean isDark) {
+        WeakReference<Context> ref = isDark ? sLiveKbThemeCtxDark : sLiveKbThemeCtxLight;
+        return ref != null ? ref.get() : null;
+    }
+
+    private static void setLiveKbThemeCtx(boolean isDark, Context ctx) {
+        WeakReference<Context> ref = new WeakReference<>(ctx);
+        if (isDark) sLiveKbThemeCtxDark = ref;
+        else sLiveKbThemeCtxLight = ref;
+    }
+
     public static void captureLiveKeyboardTheme(Context kbCtx) {
         if (kbCtx == null) return;
-        sLiveKbThemeCtx = new WeakReference<>(kbCtx);
         try {
             int night = kbCtx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             boolean isDark = night == Configuration.UI_MODE_NIGHT_YES;
+            StudioThemeTokens tokens = StudioThemeTokens.get(kbCtx);
+            if (tokens == null || !hasKbThemeAttrs(kbCtx, tokens)) {
+                return;
+            }
+            setLiveKbThemeCtx(isDark, kbCtx);
             int sig = computeThemeSignature(kbCtx, night);
             if (isDark ? (sSampledDark && sSampledDarkSig == sig) : (sSampledLight && sSampledLightSig == sig)) {
                 return;
             }
-            new StudioUiTheme(kbCtx);
+            new StudioUiTheme(kbCtx, true);
             if (isDark) {
                 sSampledDark = true;
                 sSampledDarkSig = sig;
@@ -227,12 +263,16 @@ public final class StudioUiTheme {
         int h = night * 31 + kbCtx.getResources().getConfiguration().densityDpi;
         try {
             StudioThemeTokens tokens = StudioThemeTokens.get(kbCtx);
-            int bgAttr = tokens != null ? tokens.getKbAttr("kb_bg") : 0;
-            if (bgAttr != 0 && kbCtx.getTheme() != null) {
+            if (tokens != null && kbCtx.getTheme() != null) {
                 TypedValue tv = new TypedValue();
-                if (kbCtx.getTheme().resolveAttribute(bgAttr, tv, true)) {
-                    h = h * 31 + tv.resourceId;
-                    h = h * 31 + tv.data;
+                for (String key : KB_THEME_ATTR_KEYS) {
+                    int attr = tokens.getKbAttr(key);
+                    h = h * 31 + attr;
+                    if (attr != 0 && kbCtx.getTheme().resolveAttribute(attr, tv, true)) {
+                        h = h * 31 + tv.type;
+                        h = h * 31 + tv.resourceId;
+                        h = h * 31 + tv.data;
+                    }
                 }
             }
         } catch (Throwable ignored) {}
@@ -307,14 +347,20 @@ public final class StudioUiTheme {
             if (tv.resourceId != 0) {
                 Drawable d = ctx.getResources().getDrawable(tv.resourceId, ctx.getTheme());
                 if (d == null) return fallback;
-                Bitmap bm = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bm);
-                d.setBounds(0, 0, 24, 24);
-                d.draw(canvas);
-                int pixel = bm.getPixel(12, 12);
-                bm.recycle();
-                if (Color.alpha(pixel) > 40) {
-                    return pixel;
+                Drawable.ConstantState cs = d.getConstantState();
+                Drawable mut = cs != null ? cs.newDrawable(ctx.getResources(), ctx.getTheme()).mutate() : d.mutate();
+                Bitmap bm = null;
+                try {
+                    bm = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bm);
+                    mut.setBounds(0, 0, 24, 24);
+                    mut.draw(canvas);
+                    int pixel = bm.getPixel(12, 12);
+                    if (Color.alpha(pixel) > 40) {
+                        return pixel;
+                    }
+                } finally {
+                    if (bm != null) bm.recycle();
                 }
             }
         } catch (Throwable ignored) {}
@@ -418,6 +464,11 @@ public final class StudioUiTheme {
     /** Styles a keycap View with Gboard's live active keyboard drawable when available, or keyboard palette fallback. */
     public void styleKeycap(View v, String role, boolean selected, boolean dynamic, float cornerDp) {
         if (v == null) return;
+        if ("spacer".equals(role)) {
+            v.setBackground(null);
+            if (Build.VERSION.SDK_INT >= 23) v.setForeground(null);
+            return;
+        }
         String kbKey = "kb_key_char";
         if ("action".equals(role) || "ENTER".equals(role)) kbKey = "kb_key_action";
         else if ("space".equals(role) || "SPACE".equals(role)) kbKey = "kb_key_space";
@@ -428,10 +479,12 @@ public final class StudioUiTheme {
         if (nativeKb != null && !selected && !dynamic) {
             v.setBackground(nativeKb);
             if (Build.VERSION.SDK_INT >= 23) {
-                Drawable fg = cloneKbDrawable(v.getContext(), "kb_key_fg");
-                if (fg != null) v.setForeground(fg);
+                v.setForeground(cloneKbDrawable(v.getContext(), "kb_key_fg"));
             }
             return;
+        }
+        if (Build.VERSION.SDK_INT >= 23) {
+            v.setForeground(null);
         }
         int fill = dynamic ? bgKeyDynamic
             : ("action".equals(role) || "ENTER".equals(role) ? kbKeyActionBg
@@ -453,14 +506,21 @@ public final class StudioUiTheme {
         if (v == null) return;
         Drawable bg = cloneKbDrawable(v.getContext(), "kb_bg");
         if (bg != null) {
+            final int rad = dp(cornerDp);
             GradientDrawable rim = new GradientDrawable();
             rim.setColor(Color.TRANSPARENT);
-            rim.setCornerRadius(dp(cornerDp));
+            rim.setCornerRadius(rad);
             rim.setStroke(Math.max(1, dp(0.8f)), border);
             v.setBackground(new LayerDrawable(new Drawable[] { bg, rim }));
+            v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), rad);
+                }
+            });
             v.setClipToOutline(true);
         } else {
             v.setBackground(surfaceDrawable(kbBoardBg, cornerDp, border, 0.9f));
+            v.setClipToOutline(false);
         }
     }
 
@@ -584,14 +644,15 @@ public final class StudioUiTheme {
         ExtractedRules er = null;
         try { er = StudioRuleEngine.extractNormalizedRules(spec, null); } catch (Throwable ignored) {}
 
-        int rowLimit = Math.min(spec.rows.size(), 4);
-        for (int r = 0; r < rowLimit; r++) {
+        int rowCount = spec.rows.size();
+        int rowHeightPx = rowCount <= 4 ? dp(16) : Math.max(dp(10), dp(64) / rowCount);
+        for (int r = 0; r < rowCount; r++) {
             List<KeySpec> row = spec.rows.get(r);
             if (row == null || row.isEmpty()) continue;
             LinearLayout rll = new LinearLayout(ctx);
             rll.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(16));
-            if (r < rowLimit - 1) rlp.bottomMargin = dp(2.5f);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowHeightPx);
+            if (r < rowCount - 1) rlp.bottomMargin = dp(2.5f);
             for (int c = 0; c < row.size(); c++) {
                 KeySpec k = row.get(c);
                 TextView cap = new TextView(ctx);
@@ -603,6 +664,7 @@ public final class StudioUiTheme {
                 boolean isDyn = er != null && er.targetCoords.contains(coord);
                 if (k.spacer) {
                     cap.setBackground(null);
+                    if (Build.VERSION.SDK_INT >= 23) cap.setForeground(null);
                 } else {
                     String role = "ENTER".equals(k.special) ? "action"
                         : ("SPACE".equals(k.special) ? "space"
@@ -612,7 +674,9 @@ public final class StudioUiTheme {
                     if (k.special == null && k.label != null && !k.label.isEmpty()) lbl = k.label;
                     else if (k.special == null && k.charVal != null && !k.charVal.isEmpty()) lbl = k.charVal;
                     else if ("SPACE".equals(k.special)) lbl = spec.language != null ? spec.language : "";
-                    if (lbl.length() > 3) lbl = lbl.substring(0, 3);
+                    if (lbl.codePointCount(0, lbl.length()) > 3) {
+                        lbl = lbl.substring(0, lbl.offsetByCodePoints(0, 3));
+                    }
                     cap.setText(lbl);
                     cap.setTextColor(isDyn ? okText : (k.special != null ? kbFuncText : kbCharText));
                     if (customTf != null) {
@@ -629,7 +693,18 @@ public final class StudioUiTheme {
         return preview;
     }
 
+    public interface ToggleCallback {
+        void onToggled(boolean expanded);
+    }
+
     public LinearLayout collapsibleCard(Context ctx, String title, String summary, boolean startExpanded, final View bodyView) {
+        return collapsibleCard(ctx, title, summary, startExpanded, bodyView, null);
+    }
+
+    public LinearLayout collapsibleCard(
+        Context ctx, String title, String summary, boolean startExpanded,
+        final View bodyView, final ToggleCallback onToggle
+    ) {
         LinearLayout wrap = card(ctx, 12);
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -661,6 +736,7 @@ public final class StudioUiTheme {
                 bodyView.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
                 Drawable d = nativeIcon(v.getContext(), expanded[0] ? "expand_less" : "expand_more", textSecondary);
                 if (d != null) chevron.setImageDrawable(d);
+                if (onToggle != null) onToggle.onToggled(expanded[0]);
             }
         });
         wrap.addView(header);
@@ -822,7 +898,7 @@ public final class StudioUiTheme {
         if (anyViewInWindow == null || message == null || message.isEmpty()) return;
         FrameLayout host = findSnackbarHost(anyViewInWindow);
         if (host == null) return;
-        final StudioUiTheme t = StudioUiTheme.of(host.getContext());
+        final StudioUiTheme t = new StudioUiTheme(host.getContext(), false);
         host.removeAllViews();
 
         LinearLayout bar = new LinearLayout(host.getContext());
@@ -1015,6 +1091,17 @@ public final class StudioUiTheme {
 
     public void showActionMenu(Context ctx, View anchor, List<MenuOption> options) {
         if (ctx == null || anchor == null || options == null || options.isEmpty()) return;
+        Context cw = ctx;
+        while (cw instanceof android.content.ContextWrapper) {
+            if (cw instanceof android.app.Activity) {
+                android.app.Activity act = (android.app.Activity) cw;
+                if (act.isFinishing() || act.isDestroyed()) return;
+                break;
+            }
+            cw = ((android.content.ContextWrapper) cw).getBaseContext();
+        }
+        if (anchor.getWindowToken() == null) return;
+
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
         Drawable menuBg = cloneUiDrawable(ctx, "menu_card_bg");
@@ -1022,6 +1109,20 @@ public final class StudioUiTheme {
         card.setElevation(dp(10));
         int p = dp(6);
         card.setPadding(p, p, p, p);
+
+        final int maxMenuH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.6f);
+        ScrollView sv = new ScrollView(ctx) {
+            @Override protected void onMeasure(int wSpec, int hSpec) {
+                super.onMeasure(wSpec, MeasureSpec.makeMeasureSpec(maxMenuH, MeasureSpec.AT_MOST));
+            }
+        };
+        sv.setVerticalScrollBarEnabled(true);
+        LinearLayout itemsBox = new LinearLayout(ctx);
+        itemsBox.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(itemsBox, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(sv, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         final PopupWindow pw = new PopupWindow(card, dp(236), ViewGroup.LayoutParams.WRAP_CONTENT, true);
         pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1062,16 +1163,18 @@ public final class StudioUiTheme {
             }
             row.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    pw.dismiss();
+                    try { pw.dismiss(); } catch (Throwable ignored) {}
                     if (opt.onSelect != null) opt.onSelect.run();
                 }
             });
-            card.addView(row);
+            itemsBox.addView(row);
         }
         try {
             pw.showAsDropDown(anchor, 0, dp(4), Gravity.END);
         } catch (Throwable t) {
-            pw.showAsDropDown(anchor);
+            try {
+                pw.showAsDropDown(anchor);
+            } catch (Throwable ignored) {}
         }
     }
 

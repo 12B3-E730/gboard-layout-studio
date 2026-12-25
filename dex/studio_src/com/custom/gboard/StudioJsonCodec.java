@@ -26,6 +26,7 @@ public final class StudioJsonCodec {
 
     public static LayoutSpec fromJsonObject(JSONObject obj) {
         LayoutSpec spec = new LayoutSpec();
+        if (obj == null) return spec;
         spec.studioId = optStr(obj, "_studio_id", "");
         spec.name = optStr(obj, "name", "custom_layout");
         String defaultVar = spec.name.toLowerCase(Locale.ROOT).replace(" ", "_");
@@ -40,7 +41,10 @@ public final class StudioJsonCodec {
         spec.sessionStates = optStr(obj, "session_states", "CAPS_LOCK");
         spec.persistentStates = optNullableStr(obj, "persistent_states");
         spec.persistentStatesPrefKey = optNullableStr(obj, "persistent_states_pref_key");
-        spec.candidateTextSizeRatio = (float) obj.optDouble("candidate_text_size_ratio", 1.0);
+        double ratio = obj.optDouble("candidate_text_size_ratio", 1.0);
+        if (Double.isFinite(ratio)) {
+            spec.candidateTextSizeRatio = (float) ratio;
+        }
         spec.recentKeyType = optNullableStr(obj, "recent_key_type");
         spec.recentKeyLayout = optNullableStr(obj, "recent_key_layout");
         spec.uppercasePopup = obj.optBoolean("uppercase_popup", true);
@@ -54,7 +58,7 @@ public final class StudioJsonCodec {
             for (int i = 0; i < mhArr.length(); i++) {
                 JSONObject mo = mhArr.optJSONObject(i);
                 if (mo == null) continue;
-                String cls = mo.optString("class", "").trim();
+                String cls = mo.isNull("class") ? "" : mo.optString("class", "").trim();
                 if (!cls.isEmpty()) {
                     spec.motionEventHandlers.add(new MotionHandlerSpec(
                         cls,
@@ -73,7 +77,7 @@ public final class StudioJsonCodec {
             Iterator<String> eit = evObj.keys();
             while (eit.hasNext()) {
                 String ek = eit.next();
-                String ev = evObj.optString(ek, "");
+                String ev = evObj.isNull(ek) ? "" : evObj.optString(ek, "");
                 if (!ek.isEmpty() && !ev.isEmpty()) spec.extraValues.put(ek, ev);
             }
         }
@@ -82,8 +86,10 @@ public final class StudioJsonCodec {
         spec.fontFile = fontRef;
         spec.fontName = optNullableStr(obj, "font_name");
         double fScale = obj.optDouble("font_scale", 1.0d);
-        if (!Double.isNaN(fScale) && !Double.isInfinite(fScale) && fScale >= 0.5d && fScale <= 2.0d) {
-            spec.fontScale = (float) fScale;
+        if (Double.isFinite(fScale)) {
+            if (fScale < 0.5d) spec.fontScale = 0.5f;
+            else if (fScale > 2.0d) spec.fontScale = 2.0f;
+            else spec.fontScale = (float) fScale;
         }
         spec.updatedAtMs = obj.optLong("_updated_at_ms", System.currentTimeMillis());
 
@@ -110,9 +116,12 @@ public final class StudioJsonCodec {
                 JSONObject co = condArr.optJSONObject(i);
                 if (co == null) continue;
                 ConditionSpec cs = new ConditionSpec();
-                cs.ifExpr = co.optString("if", "");
+                cs.ifExpr = co.isNull("if") ? "" : co.optString("if", "");
                 if (co.has("scaling") && !co.isNull("scaling")) {
-                    cs.scaling = co.optDouble("scaling");
+                    double sc = co.optDouble("scaling", Double.NaN);
+                    if (Double.isFinite(sc)) {
+                        cs.scaling = sc;
+                    }
                 }
                 if (co.has("rows") && !co.isNull("rows")) {
                     cs.rows = co.optJSONArray("rows");
@@ -163,7 +172,10 @@ public final class StudioJsonCodec {
         k.icon = optNullableStr(obj, "icon");
         k.special = optNullableStr(obj, "special");
         if (obj.has("weight") && !obj.isNull("weight")) {
-            k.weight = obj.optDouble("weight");
+            double w = obj.optDouble("weight", Double.NaN);
+            if (Double.isFinite(w)) {
+                k.weight = w;
+            }
         }
         k.spacer = obj.optBoolean("spacer", false);
         k.keycode = optNullableStr(obj, "keycode");
@@ -178,19 +190,24 @@ public final class StudioJsonCodec {
         k.flickCenterLabel = optNullableStr(obj, "flick_center_label");
         k.popup = parseStringList(obj.optJSONArray("popup"));
         if (obj.has("popup_labels") && !obj.isNull("popup_labels")) {
-            k.popupLabels = parseStringList(obj.optJSONArray("popup_labels"));
+            JSONArray pa = obj.optJSONArray("popup_labels");
+            if (pa != null) k.popupLabels = parseStringList(pa);
         }
         if (obj.has("shift_popup") && !obj.isNull("shift_popup")) {
-            k.shiftPopup = parseStringList(obj.optJSONArray("shift_popup"));
+            JSONArray pa = obj.optJSONArray("shift_popup");
+            if (pa != null) k.shiftPopup = parseStringList(pa);
         }
         if (obj.has("shift_popup_labels") && !obj.isNull("shift_popup_labels")) {
-            k.shiftPopupLabels = parseStringList(obj.optJSONArray("shift_popup_labels"));
+            JSONArray pa = obj.optJSONArray("shift_popup_labels");
+            if (pa != null) k.shiftPopupLabels = parseStringList(pa);
         }
         if (obj.has("caps_popup") && !obj.isNull("caps_popup")) {
-            k.capsPopup = parseStringList(obj.optJSONArray("caps_popup"));
+            JSONArray pa = obj.optJSONArray("caps_popup");
+            if (pa != null) k.capsPopup = parseStringList(pa);
         }
         if (obj.has("caps_popup_labels") && !obj.isNull("caps_popup_labels")) {
-            k.capsPopupLabels = parseStringList(obj.optJSONArray("caps_popup_labels"));
+            JSONArray pa = obj.optJSONArray("caps_popup_labels");
+            if (pa != null) k.capsPopupLabels = parseStringList(pa);
         }
         if (obj.has("uppercase_popup") && !obj.isNull("uppercase_popup")) {
             k.uppercasePopup = obj.optBoolean("uppercase_popup");
@@ -241,8 +258,14 @@ public final class StudioJsonCodec {
                     if (sjo.has("label") && !sjo.isNull("label")) st.label = sjo.optString("label", "");
                     st.keycode = optNullableStr(sjo, "keycode");
                     st.intention = optNullableStr(sjo, "intention");
-                    if (sjo.has("popup") && !sjo.isNull("popup")) st.popup = parseStringList(sjo.optJSONArray("popup"));
-                    if (sjo.has("popup_labels") && !sjo.isNull("popup_labels")) st.popupLabels = parseStringList(sjo.optJSONArray("popup_labels"));
+                    if (sjo.has("popup") && !sjo.isNull("popup")) {
+                        JSONArray pa = sjo.optJSONArray("popup");
+                        if (pa != null) st.popup = parseStringList(pa);
+                    }
+                    if (sjo.has("popup_labels") && !sjo.isNull("popup_labels")) {
+                        JSONArray pla = sjo.optJSONArray("popup_labels");
+                        if (pla != null) st.popupLabels = parseStringList(pla);
+                    }
                     st.popupKeycode = optNullableStr(sjo, "popup_keycode");
                     if (sjo.has("popup_intention") && !sjo.isNull("popup_intention")) {
                         Object pi = sjo.opt("popup_intention");
@@ -267,7 +290,9 @@ public final class StudioJsonCodec {
             Iterator<String> it = smpObj.keys();
             while (it.hasNext()) {
                 String key = it.next();
-                k.dynamicSamples.put(key, smpObj.optString(key, ""));
+                if (!smpObj.isNull(key)) {
+                    k.dynamicSamples.put(key, smpObj.optString(key, ""));
+                }
             }
         }
         for (String extraKey : new String[] {"key_id", "alpha", "tooltip", "color", "dynamic_target", "dynamic_multi_popups"}) {
@@ -295,7 +320,7 @@ public final class StudioJsonCodec {
             root.put("source_variant", spec.sourceVariant);
         }
         root.put("display_name", spec.displayName);
-        if (spec.keyboardClass != null && !spec.keyboardClass.isEmpty()) {
+        if (spec.keyboardClass != null) {
             root.put("keyboard_class", spec.keyboardClass);
         }
         if (spec.initialStates != null) root.put("initial_states", spec.initialStates);
@@ -312,8 +337,9 @@ public final class StudioJsonCodec {
         if (spec.recentKeyType != null) root.put("recent_key_type", spec.recentKeyType);
         if (spec.recentKeyLayout != null) root.put("recent_key_layout", spec.recentKeyLayout);
         if (!spec.uppercasePopup) root.put("uppercase_popup", false);
-        if (!spec.gestureTyping && spec.keyboardClass != null && spec.keyboardClass.contains("PrimeKeyboard")) {
-            root.put("gesture_typing", false);
+        boolean defaultGest = spec.keyboardClass == null || spec.keyboardClass.contains("PrimeKeyboard");
+        if (spec.gestureTyping != defaultGest) {
+            root.put("gesture_typing", spec.gestureTyping);
         }
         if (spec.overrideMotionHandlers != null) {
             root.put("override_motion_handlers", spec.overrideMotionHandlers.booleanValue());
@@ -414,15 +440,15 @@ public final class StudioJsonCodec {
         if (k.weight != null) obj.put("weight", k.weight.doubleValue());
         if (k.keycode != null && !k.keycode.isEmpty()) obj.put("keycode", k.keycode);
         if (k.intention != null && !k.intention.isEmpty()) obj.put("intention", k.intention);
-        if (k.data != null && !k.data.isEmpty()) obj.put("data", k.data);
+        if (k.data != null) obj.put("data", k.data);
         if (k.slideSensitivity != null && !k.slideSensitivity.isEmpty()) obj.put("slide_sensitivity", k.slideSensitivity);
         if (k.popupTiming != null && !k.popupTiming.isEmpty()) obj.put("popup_timing", k.popupTiming);
         if (k.multiTouch != null) obj.put("multi_touch", k.multiTouch.booleanValue());
         if (k.flickPopup) obj.put("flick_popup", true);
-        if (k.flickCenterLabel != null && !k.flickCenterLabel.isEmpty()) obj.put("flick_center_label", k.flickCenterLabel);
+        if (k.flickCenterLabel != null) obj.put("flick_center_label", k.flickCenterLabel);
 
         if (k.popup != null && !k.popup.isEmpty()) obj.put("popup", new JSONArray(k.popup));
-        if (k.popupLabels != null && !k.popupLabels.isEmpty()) obj.put("popup_labels", new JSONArray(k.popupLabels));
+        if (k.popupLabels != null) obj.put("popup_labels", new JSONArray(k.popupLabels));
         if (k.shiftPopup != null) obj.put("shift_popup", new JSONArray(k.shiftPopup));
         if (k.shiftPopupLabels != null) obj.put("shift_popup_labels", new JSONArray(k.shiftPopupLabels));
         if (k.capsPopup != null) obj.put("caps_popup", new JSONArray(k.capsPopup));
@@ -438,7 +464,7 @@ public final class StudioJsonCodec {
             }
         }
         for (Map.Entry<String, String> ge : k.gestures.entrySet()) {
-            if (ge.getValue() != null && !ge.getValue().isEmpty()) {
+            if (ge.getValue() != null) {
                 obj.put(ge.getKey(), ge.getValue());
             }
         }
@@ -492,15 +518,14 @@ public final class StudioJsonCodec {
         List<String> out = new ArrayList<>();
         if (arr == null) return out;
         for (int i = 0; i < arr.length(); i++) {
-            out.add(arr.optString(i, ""));
+            out.add(arr.isNull(i) ? "" : arr.optString(i, ""));
         }
         return out;
     }
 
     private static String optStr(JSONObject o, String k, String def) {
         if (o == null || !o.has(k) || o.isNull(k)) return def;
-        String s = o.optString(k, def);
-        return s.isEmpty() ? def : s;
+        return o.optString(k, def);
     }
 
     private static String optNullableStr(JSONObject o, String k) {

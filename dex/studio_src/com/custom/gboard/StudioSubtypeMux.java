@@ -11,6 +11,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Dynamic Gboard IME subtype multiplexer for unlimited simultaneous activated Studio layouts.
@@ -32,9 +33,8 @@ public final class StudioSubtypeMux {
     private static volatile String sFirstError = "";
     private static volatile String sLastError = "";
     private static final java.util.ArrayDeque<String> sErrorHistory = new java.util.ArrayDeque<>();
-    private static final ThreadLocal<Boolean> sSyncing = new ThreadLocal<Boolean>() {
-        @Override protected Boolean initialValue() { return Boolean.FALSE; }
-    };
+    private static final AtomicBoolean sSyncing = new AtomicBoolean(false);
+    private static volatile String sLastUnresolvedKey = "";
 
     public static String getLastError() {
         return sLastError;
@@ -116,17 +116,34 @@ public final class StudioSubtypeMux {
         return sb.toString();
     }
 
-    private static List<String> buildLangCandidates(String rawLang) {
+    private static boolean isZhuyinSpec(LayoutSpec spec) {
+        if (spec == null) return false;
+        String v = spec.variant != null ? spec.variant.toLowerCase(java.util.Locale.ROOT) : "";
+        String sv = spec.sourceVariant != null ? spec.sourceVariant.toLowerCase(java.util.Locale.ROOT) : "";
+        return v.contains("zhuyin") || sv.contains("zhuyin");
+    }
+
+    private static List<String> buildLangCandidates(String rawLang, LayoutSpec spec) {
         List<String> cands = new ArrayList<>();
         if (rawLang == null || rawLang.trim().isEmpty()) return cands;
         String clean = rawLang.trim().replace('_', '-');
         String norm = normalizeLangTag(clean);
+        String lo = norm.toLowerCase(java.util.Locale.ROOT);
+        boolean zhuyin = isZhuyinSpec(spec);
+        boolean isHant = "zh-hant".equals(lo) || lo.startsWith("zh-hant-");
+        if (zhuyin && ("zh-tw".equals(lo) || "zh-hk".equals(lo) || "zh-mo".equals(lo) || isHant || "zh-xd".equals(lo))) {
+            addUnique(cands, "zh-XD");
+        }
         addUnique(cands, clean);
         addUnique(cands, norm);
-        String lo = norm.toLowerCase(java.util.Locale.ROOT);
         if ("ja".equals(lo)) addUnique(cands, "ja-JP");
-        else if ("zh-tw".equals(lo) || "zh-hk".equals(lo) || "zh-hant".equals(lo)) addUnique(cands, "zh-XD");
-        else if ("zh".equals(lo) || "zh-hans".equals(lo)) addUnique(cands, "zh-CN");
+        else if (!zhuyin && ("zh-mo".equals(lo) || "zh-hant-hk".equals(lo) || "zh-hant-mo".equals(lo))) {
+            addUnique(cands, "zh-HK");
+            addUnique(cands, "zh-TW");
+        } else if (!zhuyin && isHant) {
+            addUnique(cands, "zh-TW");
+            addUnique(cands, "zh-HK");
+        } else if ("zh".equals(lo) || "zh-hans".equals(lo)) addUnique(cands, "zh-CN");
         else if ("ko-kr".equals(lo)) addUnique(cands, "ko");
         else if ("ko".equals(lo)) addUnique(cands, "ko-KR");
         int dash = norm.indexOf('-');
@@ -145,7 +162,7 @@ public final class StudioSubtypeMux {
     private static String resolveHostLanguageForSpec(Object mgr, LayoutSpec spec, String defaultHostLang) {
         String raw = spec != null ? spec.language : null;
         if (mgr != null && raw != null && !raw.trim().isEmpty()) {
-            for (String cand : buildLangCandidates(raw)) {
+            for (String cand : buildLangCandidates(raw, spec)) {
                 String canonical = GboardBridge.lookupImeListCanonicalTag(mgr, cand);
                 if (canonical != null && !canonical.isEmpty()) {
                     return canonical;
@@ -183,7 +200,7 @@ public final class StudioSubtypeMux {
         }
         String raw = spec.language != null ? spec.language : "";
         if (raw.trim().isEmpty()) return isEnHostMap;
-        for (String cand : buildLangCandidates(raw)) {
+        for (String cand : buildLangCandidates(raw, spec)) {
             String clo = cand.toLowerCase(java.util.Locale.ROOT);
             if ("chr-xg".equals(specNorm) && "chr".equals(clo)) continue;
             if (clo.equals(mapNorm)) {
@@ -192,8 +209,10 @@ public final class StudioSubtypeMux {
         }
         if (isEnHostMap) {
             // Custom or unmatched languages (e.g. conlangs) attach to the English Studio host map when no ImeList match applies
-            String lo = specNorm;
-            if (lo.startsWith("en-") || "en".equals(lo) || "glak".equals(lo) || lo.startsWith("art-")) {
+            if (mgr != null && GboardBridge.isEntryManagerReady(mgr)) {
+                return true;
+            }
+            if (specNorm.startsWith("en-") || "en".equals(specNorm) || "glak".equals(specNorm) || specNorm.startsWith("art-")) {
                 return true;
             }
         }
@@ -224,7 +243,8 @@ public final class StudioSubtypeMux {
     private static boolean isSplitExclusiveVariant(String variantHint) {
         if (variantHint == null || variantHint.isEmpty()) return false;
         // Only variants backed by distinct IME classes/hosts (e.g. Japanese Mozc vs Latin) are split-exclusive.
-        // Korean 10key/single_vowel/two_bulsik all share LatinIme/ProcessorBasedIme under "ko", so allow sibling fallback.
+        // Korean 10key/single_vowel/two_bulsik have distinct decoder/IME XMLs, so pickBaseImeForSpec prefers
+        // origMap.get(hint) first and logs a warning before falling back to a sibling "ko" IME.
         return "godan".equals(variantHint)
             || "japanese_12keys_toggleflick".equals(variantHint)
             || "japanese_qwerty".equals(variantHint)
@@ -245,6 +265,7 @@ public final class StudioSubtypeMux {
 
     private static ImeDef pickBaseImeForSpec(Map<?, ?> origMap, LayoutSpec spec, boolean isEnHostMap) {
         String hint = inferVariantHint(spec);
+        boolean missingKoreanHint = false;
         if (hint != null && !hint.isEmpty()) {
             Object v = origMap.get(hint);
             if (v instanceof ImeDef && !GboardBridge.isHandwritingIme((ImeDef) v)) {
@@ -254,27 +275,47 @@ public final class StudioSubtypeMux {
                 // This origMap belongs to a sibling split IME (e.g. godan map vs 12keys layout); skip cross-wiring
                 return null;
             }
+            if (hint.startsWith("korean_")) {
+                missingKoreanHint = true;
+            }
         }
         if (spec.variant != null && !spec.variant.isEmpty()) {
             Object v = origMap.get(spec.variant);
             if (v instanceof ImeDef && !GboardBridge.isHandwritingIme((ImeDef) v)) {
+                if (missingKoreanHint) {
+                    recordNote("pickBaseImeForSpec: Korean variant '" + hint + "' missing from origMap "
+                        + origMap.keySet() + " for id=" + spec.studioId + "; falling back to '" + spec.variant + "'");
+                }
                 return (ImeDef) v;
             }
         }
         if (isEnHostMap) {
             Object host = origMap.get(HOST_VARIANT);
             if (host instanceof ImeDef && !GboardBridge.isHandwritingIme((ImeDef) host)) {
+                if (missingKoreanHint) {
+                    recordNote("pickBaseImeForSpec: Korean variant '" + hint + "' missing from origMap "
+                        + origMap.keySet() + " for id=" + spec.studioId + "; falling back to '" + HOST_VARIANT + "'");
+                }
                 return (ImeDef) host;
             }
         }
         for (String pref : new String[] { "qwerty", "japanese_qwerty", "korean_two_bulsik", "godan", "japanese_12keys_toggleflick", "zhuyin" }) {
             Object cand = origMap.get(pref);
             if (cand instanceof ImeDef && !GboardBridge.isHandwritingIme((ImeDef) cand)) {
+                if (missingKoreanHint) {
+                    recordNote("pickBaseImeForSpec: Korean variant '" + hint + "' missing from origMap "
+                        + origMap.keySet() + " for id=" + spec.studioId + "; falling back to sibling IME '" + pref + "'");
+                }
                 return (ImeDef) cand;
             }
         }
-        for (Object val : origMap.values()) {
+        for (Map.Entry<?, ?> en : origMap.entrySet()) {
+            Object val = en.getValue();
             if (val instanceof ImeDef && !GboardBridge.isHandwritingIme((ImeDef) val)) {
+                if (missingKoreanHint) {
+                    recordNote("pickBaseImeForSpec: Korean variant '" + hint + "' missing from origMap "
+                        + origMap.keySet() + " for id=" + spec.studioId + "; falling back to sibling IME '" + en.getKey() + "'");
+                }
                 return (ImeDef) val;
             }
         }
@@ -297,7 +338,7 @@ public final class StudioSubtypeMux {
             }
 
             String mapLang = inferMapLanguageTag(origMap);
-            Object mgr = sEntryManager;
+            Object mgr = resolveEntryManager(ctx);
             StudioThemeTokens tokens = ctx != null ? StudioThemeTokens.get(ctx) : null;
             int basePrimeXmlId = (tokens != null && tokens.basePrimeXmlId != 0)
                 ? tokens.basePrimeXmlId
@@ -318,10 +359,23 @@ public final class StudioSubtypeMux {
             }
 
             boolean modified = false;
+            Map<String, String> usedVarToStudioId = new LinkedHashMap<>();
             for (LayoutSpec spec : all) {
                 if (spec == null || spec.studioId == null || spec.studioId.isEmpty()) continue;
                 String varKey = variantForStudioId(spec.studioId);
-                if (expanded.containsKey(varKey)) continue;
+                String rawSuffix = varKey.substring(PREFIX.length());
+                if (expanded.containsKey(varKey)) {
+                    String prevId = usedVarToStudioId.get(varKey);
+                    if (prevId != null && !prevId.equals(spec.studioId)) {
+                        recordNote("augmentImeDefMap: variant key collision '" + varKey
+                            + "' between studioId='" + prevId + "' and '" + spec.studioId + "'");
+                        boolean newIsExact = spec.studioId.equals(rawSuffix);
+                        boolean prevIsExact = prevId.equals(rawSuffix);
+                        if (!newIsExact || prevIsExact) continue;
+                    } else {
+                        continue;
+                    }
+                }
                 if (!specMatchesMapLanguage(spec, mapLang, isEnHostMap, mgr)) continue;
 
                 ImeDef baseIme = pickBaseImeForSpec(origMap, spec, isEnHostMap);
@@ -345,6 +399,7 @@ public final class StudioSubtypeMux {
                 );
                 if (cloned != null) {
                     expanded.put(varKey, cloned);
+                    usedVarToStudioId.put(varKey, spec.studioId);
                     modified = true;
                 }
             }
@@ -377,13 +432,24 @@ public final class StudioSubtypeMux {
         try {
             String targetSuffix = variant.substring(PREFIX.length());
             LayoutSpec spec = StudioStore.loadLayout(ctx, targetSuffix);
-            if (spec == null) {
+            if (spec == null || !targetSuffix.equals(spec.studioId)) {
+                LayoutSpec fallbackMatch = spec;
                 for (LayoutSpec candidate : StudioStore.listLayouts(ctx)) {
-                    if (targetSuffix.equals(StudioKeyboardController.sanitizeSubtypeKey(candidate.studioId))) {
-                        spec = candidate;
+                    if (candidate == null || candidate.studioId == null) continue;
+                    if (targetSuffix.equals(candidate.studioId)) {
+                        fallbackMatch = candidate;
                         break;
                     }
+                    if (targetSuffix.equals(StudioKeyboardController.sanitizeSubtypeKey(candidate.studioId))) {
+                        if (fallbackMatch == null) {
+                            fallbackMatch = candidate;
+                        } else if (!candidate.studioId.equals(fallbackMatch.studioId)) {
+                            recordNote("resolveVariantLabel: sanitized key collision '" + targetSuffix
+                                + "' between '" + fallbackMatch.studioId + "' and '" + candidate.studioId + "'");
+                        }
+                    }
                 }
+                spec = fallbackMatch;
             }
             if (spec != null) {
                 if (spec.displayName != null && !spec.displayName.isEmpty()) return spec.displayName;
@@ -439,6 +505,7 @@ public final class StudioSubtypeMux {
 
     public static void syncEnabledSubtypes(Context ctx) {
         if (ctx == null) return;
+        sLastUnresolvedKey = "";
         StudioStore.setPendingSubtypeSync(ctx, true);
         Object mgr = resolveEntryManager(ctx);
         if (mgr != null) {
@@ -453,8 +520,7 @@ public final class StudioSubtypeMux {
 
     private static void syncEnabledSubtypesInternal(Context ctx, Object mgr, boolean onlyIfInitialBoot) {
         if (mgr == null || !GboardBridge.isEntryManagerReady(mgr)) return;
-        if (Boolean.TRUE.equals(sSyncing.get())) return;
-        sSyncing.set(Boolean.TRUE);
+        if (!sSyncing.compareAndSet(false, true)) return;
         try {
             List<?> current = GboardBridge.getEnabledImeEntries();
             if (current == null) return;
@@ -514,24 +580,67 @@ public final class StudioSubtypeMux {
                 }
             }
 
-            if (onlyIfInitialBoot && hasDynamicStudio && !pendingSync && !(schemaUpgrade && !currentDynamicPairs.equals(targetPairs))) {
+            if (onlyIfInitialBoot && hasDynamicStudio && !pendingSync && !hasHost && currentDynamicPairs.equals(targetPairs)) {
                 StudioStore.markMuxSynced(ctx);
+                sLastUnresolvedKey = "";
                 return;
             }
 
             if (!hasHost && currentDynamicPairs.equals(targetPairs)) {
                 StudioStore.markMuxSynced(ctx);
+                sLastUnresolvedKey = "";
+                return;
+            }
+
+            String unresolvedKey = targetPairs.toString() + "|" + currentDynamicPairs.toString();
+            if (onlyIfInitialBoot && !sLastUnresolvedKey.isEmpty() && sLastUnresolvedKey.equals(unresolvedKey)) {
                 return;
             }
 
             sEntryManager = mgr;
             GboardBridge.clearImeDefCache(mgr);
             GboardBridge.commitStudioEntries(mgr, preserved, targetLangs, targetVariants);
-            StudioStore.markMuxSynced(ctx);
+
+            List<?> after = GboardBridge.getEnabledImeEntries();
+            if (after == null) {
+                recordNote("syncEnabledSubtypes: post-commit entry list unavailable");
+                sLastUnresolvedKey = unresolvedKey;
+                return;
+            }
+            List<String> afterDynamicPairs = new ArrayList<>();
+            Set<String> afterDynamicVariants = new LinkedHashSet<>();
+            boolean afterHasHost = false;
+            for (Object entry : after) {
+                if (entry == null) continue;
+                String v = GboardBridge.getEntryVariant(entry);
+                String lang = GboardBridge.getEntryLangTag(entry);
+                if (v != null && v.startsWith(PREFIX)) {
+                    afterDynamicVariants.add(v);
+                    afterDynamicPairs.add((lang != null ? lang : "") + "|" + v);
+                } else if (HOST_VARIANT.equals(v)) {
+                    afterHasHost = true;
+                }
+            }
+            boolean exactMatch = afterDynamicPairs.equals(targetPairs);
+            boolean variantsMatch = afterDynamicVariants.containsAll(targetVariants);
+            if (!afterHasHost && (exactMatch || variantsMatch)) {
+                StudioStore.markMuxSynced(ctx);
+                sLastUnresolvedKey = "";
+                if (!exactMatch) {
+                    recordNote("syncEnabledSubtypes: committed with fallback host tags; expected=" + targetPairs + " actual=" + afterDynamicPairs);
+                }
+            } else {
+                List<String> missing = new ArrayList<>();
+                for (String vk : targetVariants) {
+                    if (!afterDynamicVariants.contains(vk)) missing.add(vk);
+                }
+                sLastUnresolvedKey = targetPairs.toString() + "|" + afterDynamicPairs.toString();
+                recordNote("syncEnabledSubtypes: incomplete commit (hasHost=" + afterHasHost + ", missing=" + missing + ")");
+            }
         } catch (Throwable t) {
             recordError("syncEnabledSubtypes", t);
         } finally {
-            sSyncing.set(Boolean.FALSE);
+            sSyncing.set(false);
         }
     }
 }

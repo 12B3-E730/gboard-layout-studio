@@ -454,7 +454,7 @@
     const/4 v3, 0x0
     invoke-virtual {v2}, Ljava/lang/String;->isEmpty()Z
     move-result v4
-    if-nez v4, :no_view_id
+    if-nez v4, :chk_view_id_int
     if-eqz p0, :chk_view_id_int
 
     if-eqz p1, :try_gboard_pkg
@@ -484,7 +484,6 @@
     :store_view_id
     iput v3, v0, Lcom/custom/gboard/DynamicKeyOverride;->viewId:I
 
-    :no_view_id
     const-string v2, "press"
     invoke-virtual {p2, v2, v1}, Lorg/json/JSONObject;->optString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     move-result-object v2
@@ -1066,13 +1065,20 @@
 
     :chk_space
     const/16 v3, 0x3e
-    if-ne v0, v3, :chk_ignored
+    if-ne v0, v3, :chk_dpad
     if-eqz p2, :append_space
     return-object v2
 
     :append_space
     const-string v3, " "
     goto :append_str
+
+    :chk_dpad
+    const/16 v3, 0x13
+    if-lt v0, v3, :chk_ignored
+    const/16 v3, 0x16
+    if-gt v0, v3, :chk_ignored
+    return-object v2
 
     :chk_ignored
     invoke-static {v0}, Lcom/custom/gboard/DynamicRuleEngine;->isIgnoredKeyCode(I)Z
@@ -1108,7 +1114,7 @@
 
     :chk_keycodes
     const/4 v3, 0x7
-    if-lt v0, v3, :chk_dpad
+    if-lt v0, v3, :ret_null
     const/16 v3, 0x10
     if-gt v0, v3, :chk_alpha_kc
     add-int/lit8 v3, v0, 0x29
@@ -1119,21 +1125,14 @@
 
     :chk_alpha_kc
     const/16 v3, 0x1d
-    if-lt v0, v3, :chk_dpad
+    if-lt v0, v3, :ret_null
     const/16 v3, 0x36
-    if-gt v0, v3, :chk_dpad
+    if-gt v0, v3, :ret_null
     add-int/lit8 v3, v0, 0x44
     int-to-char v3, v3
     invoke-static {v3}, Ljava/lang/String;->valueOf(C)Ljava/lang/String;
     move-result-object v3
     goto :append_str
-
-    :chk_dpad
-    const/16 v3, 0x13
-    if-lt v0, v3, :ret_null
-    const/16 v3, 0x16
-    if-gt v0, v3, :ret_null
-    return-object v2
 
     :ret_empty
     return-object v2
@@ -1697,7 +1696,7 @@
     if-eqz v4, :skip_restore
     const/4 v4, 0x0
     iput-boolean v4, p0, Lcom/custom/gboard/DynamicRuleEngine;->hasActiveOverride:Z
-    invoke-virtual {p1, v1}, Laeok;->i(Lcom/google/android/libraries/inputmethod/metadata/KeyMappingDef;)V
+    invoke-virtual {p1, v4}, Laeok;->i(Lcom/google/android/libraries/inputmethod/metadata/KeyMappingDef;)V
 
     :skip_restore
     return-void

@@ -420,24 +420,32 @@ public final class StudioLayoutModel {
                 if (ge.getValue() != null) k.gestureMeta.put(ge.getKey(), ge.getValue().copy());
             }
             for (Map.Entry<String, StateLayerSpec> en : states.entrySet()) {
-                k.states.put(en.getKey(), en.getValue().copy());
+                if (en.getValue() != null) {
+                    k.states.put(en.getKey(), en.getValue().copy());
+                }
             }
             k.modeToggle = modeToggle;
             k.studioAction = studioAction;
-            try {
-                if (dynamicSpec instanceof JSONObject) {
-                    k.dynamicSpec = new JSONObject(dynamicSpec.toString());
-                } else if (dynamicSpec instanceof JSONArray) {
-                    k.dynamicSpec = new JSONArray(dynamicSpec.toString());
-                }
-            } catch (Exception ignored) {
-                k.dynamicSpec = dynamicSpec;
-            }
+            k.dynamicSpec = deepCopyJsonValue(dynamicSpec);
             k.dynamicHighlight = dynamicHighlight;
             k.dynamicTrigger = dynamicTrigger;
             k.dynamicSamples = new LinkedHashMap<>(dynamicSamples);
-            k.extraFields = new LinkedHashMap<>(extraFields);
+            k.extraFields = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> ef : extraFields.entrySet()) {
+                k.extraFields.put(ef.getKey(), deepCopyJsonValue(ef.getValue()));
+            }
             return k;
+        }
+
+        private static Object deepCopyJsonValue(Object value) {
+            try {
+                if (value instanceof JSONObject) {
+                    return new JSONObject(value.toString());
+                } else if (value instanceof JSONArray) {
+                    return new JSONArray(value.toString());
+                }
+            } catch (Exception ignored) {}
+            return value;
         }
     }
 
@@ -525,7 +533,7 @@ public final class StudioLayoutModel {
                 c.altPages.put(en.getKey(), cloneRows(en.getValue()));
             }
             for (ConditionSpec cs : conditions) {
-                c.conditions.add(cs.copy());
+                if (cs != null) c.conditions.add(cs.copy());
             }
             if (dynamicRules != null) {
                 try { c.dynamicRules = new JSONObject(dynamicRules.toString()); } catch (Exception ignored) {}
@@ -538,8 +546,12 @@ public final class StudioLayoutModel {
             List<List<KeySpec>> out = new ArrayList<>();
             if (src == null) return out;
             for (List<KeySpec> row : src) {
+                if (row == null) {
+                    out.add(null);
+                    continue;
+                }
                 List<KeySpec> nr = new ArrayList<>();
-                for (KeySpec k : row) nr.add(k.copy());
+                for (KeySpec k : row) nr.add(k != null ? k.copy() : null);
                 out.add(nr);
             }
             return out;

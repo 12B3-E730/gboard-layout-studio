@@ -247,21 +247,26 @@ public final class StudioRuntimeCompiler {
                         if (pKey.spacer) {
                             GboardBridge.addKeyMapping(mappingBuilder, vid, spacerSk, subStates);
                         } else if (pKey.special != null && StudioLayoutModel.SPECIAL_CONFIGS.containsKey(pKey.special)) {
-                            SoftKeyDef spSk = buildSpecialSingleDef(ctx, vid, pKey, tpl, tokens, false);
-                            GboardBridge.addKeyMapping(mappingBuilder, vid, spSk, subStates);
+                            for (long basePageMask : subStates) {
+                                long[] pageShiftedStates = (shiftBit != 0L && capsBit != 0L && shiftBit != capsBit)
+                                    ? new long[] {basePageMask | shiftBit, basePageMask | capsBit}
+                                    : new long[] {basePageMask | shiftBit};
+                                emitSpecialMappings(ctx, mappingBuilder, vid, pKey, tpl, tokens, pageShiftedStates, shiftCapsLockStates, basePageMask);
+                            }
                         } else {
-                            long basePageMask = subStates[0];
-                            long[] pageShiftedStates = (shiftBit != 0L && capsBit != 0L && shiftBit != capsBit)
-                                ? new long[] {basePageMask | shiftBit, basePageMask | capsBit}
-                                : new long[] {basePageMask | shiftBit};
-                            emitCharWithStateLayers(
-                                ctx, mappingBuilder, vid, pKey, spec,
-                                false, false, false,
-                                pageHasShift, basePageMask,
-                                shiftBit, capsBit, altBit,
-                                pageShiftedStates,
-                                dynLayId, dynLblId, tpl, tokens
-                            );
+                            for (long basePageMask : subStates) {
+                                long[] pageShiftedStates = (shiftBit != 0L && capsBit != 0L && shiftBit != capsBit)
+                                    ? new long[] {basePageMask | shiftBit, basePageMask | capsBit}
+                                    : new long[] {basePageMask | shiftBit};
+                                emitCharWithStateLayers(
+                                    ctx, mappingBuilder, vid, pKey, spec,
+                                    false, false, false,
+                                    pageHasShift, basePageMask,
+                                    shiftBit, capsBit, altBit,
+                                    pageShiftedStates,
+                                    dynLayId, dynLblId, tpl, tokens
+                                );
+                            }
                         }
                     }
                 }
@@ -444,10 +449,16 @@ public final class StudioRuntimeCompiler {
             String role = runtime.coordRoles[r][c];
             int keyLayoutId = tokens.getRoleKeyLayoutId(role);
 
-            SoftKeyView keyView;
+            SoftKeyView keyView = null;
             if (keyLayoutId != 0) {
-                keyView = (SoftKeyView) inflater.inflate(keyLayoutId, rowView, false);
-            } else {
+                try {
+                    View inflated = inflater.inflate(keyLayoutId, rowView, false);
+                    if (inflated instanceof SoftKeyView) {
+                        keyView = (SoftKeyView) inflated;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (keyView == null) {
                 keyView = new SoftKeyView(rowView.getContext());
             }
             keyView.setId(vid);
@@ -473,9 +484,10 @@ public final class StudioRuntimeCompiler {
             rowView.addView(keyView, lp);
             GboardBridge.attachSoftKeyView(skv, keyView, vid);
         }
+        double sumFactor = (isBottom || runtime.keyWidthScaling <= 1.0) ? 1.0 : runtime.keyWidthScaling;
         float weightSum = 0f;
         for (int c = 0; c < row.size(); c++) {
-            float w = (float) (row.get(c).effectiveWeight() * (isBottom ? 1.0 : runtime.keyWidthScaling));
+            float w = (float) (row.get(c).effectiveWeight() * sumFactor);
             if (w > 0f) weightSum += w;
         }
         if (weightSum > 0f) {
@@ -563,21 +575,35 @@ public final class StudioRuntimeCompiler {
         long[] shiftedStates,
         long[] shiftCapsLockStates
     ) {
+        emitSpecialMappings(ctx, mappingBuilder, viewId, key, tpl, tokens, shiftedStates, shiftCapsLockStates, 0L);
+    }
+
+    private static void emitSpecialMappings(
+        Context ctx,
+        Object mappingBuilder,
+        int viewId,
+        KeySpec key,
+        TemplateRefs tpl,
+        StudioThemeTokens tokens,
+        long[] shiftedStates,
+        long[] shiftCapsLockStates,
+        long baseStateMask
+    ) {
         String sp = key.special;
         boolean hasCustomAppearance = (key.label != null && !key.label.isEmpty())
             || (key.icon != null && !key.icon.isEmpty());
 
         if ("ENTER".equals(sp) && !hasCustomAppearance && key.gestures.isEmpty() && key.keycode == null && tpl.enterDefault != null) {
-            GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterDefault, new long[] {0L});
+            GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterDefault, new long[] {baseStateMask});
             for (int i = 0; i < tpl.enterActionStates.size(); i++) {
-                GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterActionDefs.get(i), tpl.enterActionStates.get(i));
+                GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterActionDefs.get(i), orMask(tpl.enterActionStates.get(i), baseStateMask));
             }
             return;
         }
 
         if ("SHIFT".equals(sp) && !hasCustomAppearance && key.keycode == null && tpl.shiftOff != null) {
             SoftKeyDef offSk = mergeTemplateWithGestures(ctx, viewId, key, tpl.shiftOff, tpl, false);
-            GboardBridge.addKeyMapping(mappingBuilder, viewId, offSk, new long[] {0L});
+            GboardBridge.addKeyMapping(mappingBuilder, viewId, offSk, new long[] {baseStateMask});
 
             if (tpl.shiftOn != null && shiftedStates.length > 0) {
                 SoftKeyDef onSk = mergeTemplateWithGestures(ctx, viewId, key, tpl.shiftOn, tpl, false);
@@ -585,19 +611,26 @@ public final class StudioRuntimeCompiler {
             }
             if (tpl.shiftCaps != null && shiftCapsLockStates.length > 0) {
                 SoftKeyDef capsSk = mergeTemplateWithGestures(ctx, viewId, key, tpl.shiftCaps, tpl, true);
-                GboardBridge.addKeyMapping(mappingBuilder, viewId, capsSk, shiftCapsLockStates);
+                GboardBridge.addKeyMapping(mappingBuilder, viewId, capsSk, orMask(shiftCapsLockStates, baseStateMask));
             }
             return;
         }
 
         SoftKeyDef baseSpecial = buildSpecialSingleDef(ctx, viewId, key, tpl, tokens, true);
-        GboardBridge.addKeyMapping(mappingBuilder, viewId, baseSpecial, new long[] {0L});
+        GboardBridge.addKeyMapping(mappingBuilder, viewId, baseSpecial, new long[] {baseStateMask});
 
         if ("ENTER".equals(sp) && !tpl.enterActionStates.isEmpty() && !hasCustomAppearance && key.keycode == null) {
             for (int i = 0; i < tpl.enterActionStates.size(); i++) {
-                GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterActionDefs.get(i), tpl.enterActionStates.get(i));
+                GboardBridge.addKeyMapping(mappingBuilder, viewId, tpl.enterActionDefs.get(i), orMask(tpl.enterActionStates.get(i), baseStateMask));
             }
         }
+    }
+
+    private static long[] orMask(long[] states, long baseMask) {
+        if (baseMask == 0L) return states;
+        long[] out = new long[states.length];
+        for (int i = 0; i < states.length; i++) out[i] = states[i] | baseMask;
+        return out;
     }
 
     private static SoftKeyDef mergeTemplateWithGestures(
@@ -667,7 +700,7 @@ public final class StudioRuntimeCompiler {
         boolean allowGlobeTpl
     ) {
         SpecialConfig cfg = StudioLayoutModel.SPECIAL_CONFIGS.get(key.special);
-        boolean hasCustomLabel = key.label != null && !key.label.isEmpty() && (key.icon == null || key.icon.isEmpty());
+        boolean hasCustomLabel = key.label != null && !key.label.trim().isEmpty() && (key.icon == null || key.icon.isEmpty());
         String label = hasCustomLabel ? key.label : (key.label != null && !key.label.isEmpty() ? key.label : cfg.label);
         String iconRef = hasCustomLabel ? null : (key.icon != null && !key.icon.isEmpty() ? key.icon : cfg.icon);
 
@@ -725,12 +758,14 @@ public final class StudioRuntimeCompiler {
         int[] iconIds = new int[0];
 
         int resolvedIconId = tokens.resolveSpecialIconId(ctx, key.special, iconRef);
+        boolean emittedIcon = false;
         if ("SPACE".equals(key.special)) {
-            if ((label == null || label.isEmpty()) && resolvedIconId != 0
+            if ((label == null || label.trim().isEmpty()) && resolvedIconId != 0
                 && tokens.funcIconLayoutId != 0 && tokens.funcIconId != 0) {
                 layoutId = tokens.funcIconLayoutId;
                 iconLocs = new int[] {tokens.funcIconId};
                 iconIds = new int[] {resolvedIconId};
+                emittedIcon = true;
             } else {
                 layoutId = tokens.spaceLayoutId != 0 ? tokens.spaceLayoutId : tokens.funcLabelLayoutId;
                 if (label != null && !label.isEmpty() && tokens.spaceLabelId != 0) {
@@ -742,6 +777,7 @@ public final class StudioRuntimeCompiler {
             layoutId = tokens.funcIconLayoutId;
             iconLocs = new int[] {tokens.funcIconId};
             iconIds = new int[] {resolvedIconId};
+            emittedIcon = true;
         } else {
             layoutId = tokens.funcLabelLayoutId != 0 ? tokens.funcLabelLayoutId : tokens.qwertyLabelLayoutId;
             if (label != null && !label.isEmpty() && tokens.funcLabelId != 0) {
@@ -751,7 +787,7 @@ public final class StudioRuntimeCompiler {
         }
 
         boolean multiTouch = extraBool(key, "multi_touch", true);
-        int defaultAlpha = resolvedIconId != 0 ? tokens.iconAlphaValue : 255;
+        int defaultAlpha = emittedIcon ? tokens.iconAlphaValue : 255;
         int alpha = extraAlpha(key, defaultAlpha);
 
         return GboardBridge.buildSoftKeyDef(
@@ -824,7 +860,11 @@ public final class StudioRuntimeCompiler {
         GboardBridge.addKeyMapping(mappingBuilder, viewId, baseSk, new long[] {baseStateMask});
 
         StateLayerSpec shiftLayer = firstNonNull(key.states.get("SHIFT"), key.states.get("SHIFTED"));
-        boolean charHasUpper = !ch.isEmpty()
+        boolean isTextKeycode = key.keycode == null || key.keycode.isEmpty()
+            || "ALPHABET".equalsIgnoreCase(key.keycode)
+            || "PLAIN_TEXT".equalsIgnoreCase(key.keycode)
+            || "DEAD_KEY".equalsIgnoreCase(key.keycode);
+        boolean charHasUpper = isTextKeycode && !ch.isEmpty()
             && StudioTextUtils.isAllLetters(ch)
             && !StudioTextUtils.smartUpper(ch).equals(ch);
         String autoShiftCh = (layoutHasShift && charHasUpper) ? StudioTextUtils.smartUpper(ch) : null;
@@ -872,26 +912,32 @@ public final class StudioRuntimeCompiler {
         }
 
         if (shiftResolved != null) {
+            boolean shiftHasExplicitPop = key.shiftPopup != null || (shiftLayer != null && shiftLayer.popup != null);
             SoftKeyDef shiftSk = buildCharSoftKeyDef(
                 ctx, viewId, skLay, skLblId,
                 shiftResolved.charVal, shiftResolved.keycode, shiftResolved.popups,
-                null, null, null, shiftResolved.label, shiftResolved.intention, null,
+                inheritLayerMap(key.gestures, shiftHasExplicitPop),
+                inheritLayerMap(key.gestureMeta, shiftHasExplicitPop),
+                null, shiftResolved.label, shiftResolved.intention, null,
                 shiftResolved.popupLabels, shiftResolved.popupKeycode, shiftResolved.popupIntention,
                 isDynTarget, forceRect, seedPopup, multiTouch, alpha, tpl, tokens,
-                null, null, false, null, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
             );
             long[] shTargetStates = capsDiffers ? new long[] {baseStateMask | shiftBit} : shiftedStates;
             GboardBridge.addKeyMapping(mappingBuilder, viewId, shiftSk, shTargetStates);
         }
         if (capsDiffers && capsResolved != null && (capsResolved.charVal != null || (capsResolved.popups != null && !capsResolved.popups.isEmpty()) || (capsResolved.label != null && !capsResolved.label.isEmpty()))) {
+            boolean capsHasExplicitPop = key.capsPopup != null || (capsLayer != null && capsLayer.popup != null);
             SoftKeyDef capsSk = buildCharSoftKeyDef(
                 ctx, viewId, skLay, skLblId,
                 capsResolved.charVal != null ? capsResolved.charVal : ch,
                 capsResolved.keycode, capsResolved.popups,
-                null, null, null, capsResolved.label, capsResolved.intention, null,
+                inheritLayerMap(key.gestures, capsHasExplicitPop),
+                inheritLayerMap(key.gestureMeta, capsHasExplicitPop),
+                null, capsResolved.label, capsResolved.intention, null,
                 capsResolved.popupLabels, capsResolved.popupKeycode, capsResolved.popupIntention,
                 isDynTarget, forceRect, seedPopup, multiTouch, alpha, tpl, tokens,
-                null, null, false, null, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
             );
             GboardBridge.addKeyMapping(mappingBuilder, viewId, capsSk, new long[] {baseStateMask | capsBit});
         }
@@ -904,18 +950,23 @@ public final class StudioRuntimeCompiler {
                 || (altLayer.popup != null && !altLayer.popup.isEmpty())
         ));
         if (hasAlt && altBit != 0L) {
+            boolean altHasExplicitPop = altLayer != null && altLayer.popup != null && !altLayer.popup.isEmpty();
+            String altKc = (altLayer != null && altLayer.keycode != null) ? altLayer.keycode : key.keycode;
+            String altInt = (altLayer != null && altLayer.intention != null) ? altLayer.intention : key.intention;
             SoftKeyDef altSk = buildCharSoftKeyDef(
                 ctx, viewId, skLay, skLblId,
                 (altCh != null && !altCh.isEmpty()) ? altCh : ch,
-                altLayer != null ? altLayer.keycode : null,
+                altKc,
                 altLayer != null && altLayer.popup != null ? altLayer.popup : new ArrayList<String>(),
-                null, null, null, altLayer != null ? altLayer.label : null,
-                altLayer != null ? altLayer.intention : null, null,
+                inheritLayerMap(key.gestures, altHasExplicitPop),
+                inheritLayerMap(key.gestureMeta, altHasExplicitPop),
+                null, altLayer != null ? altLayer.label : null,
+                altInt, null,
                 altLayer != null ? altLayer.popupLabels : null,
                 altLayer != null ? altLayer.popupKeycode : null,
                 altLayer != null ? altLayer.popupIntention : null,
                 isDynTarget, false, false, multiTouch, alpha, tpl, tokens,
-                null, null, false, null, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
             );
             GboardBridge.addKeyMapping(mappingBuilder, viewId, altSk, new long[] {baseStateMask | altBit});
         }
@@ -1050,9 +1101,12 @@ public final class StudioRuntimeCompiler {
             kcName = resolveExplicitKeyCode(explicitKc);
             if (explicitIntent != null && !explicitIntent.isEmpty()) {
                 intentName = StudioTextUtils.normalizeIntentionToken(explicitIntent);
+            } else if ("PLAIN_TEXT".equalsIgnoreCase(kcName)) {
+                intentName = "COMMIT";
+            } else if ("ALPHABET".equalsIgnoreCase(kcName)) {
+                intentName = StudioTextUtils.resolveCharAction(cleanCh)[1];
             } else {
-                String[] res = StudioTextUtils.resolveCharAction(cleanCh);
-                intentName = ("ALPHABET".equals(kcName) || "PLAIN_TEXT".equals(kcName)) ? res[1] : null;
+                intentName = null;
             }
             defaultData = !cleanCh.isEmpty() ? cleanCh : null;
         } else {
@@ -1258,8 +1312,13 @@ public final class StudioRuntimeCompiler {
                 intent = StudioTextUtils.normalizeIntentionToken(gm.intention);
             }
             if (rawVal != null && !rawVal.isEmpty()) {
-                boolean isNamedKcEqual = rawVal.equals(gm.keycode) && rawVal.length() > 1
-                    && GboardBridge.resolveKeyCode(rawVal) != 0;
+                String trimmedVal = rawVal.trim();
+                boolean isNumericKcEqual = gm.keycode != null
+                    && trimmedVal.equals(gm.keycode.trim())
+                    && trimmedVal.matches("-?\\d+");
+                boolean isNamedKcEqual = isNumericKcEqual
+                    || (rawVal.equals(gm.keycode) && rawVal.length() > 1
+                        && GboardBridge.resolveKeyCode(rawVal) != 0);
                 if (!isNamedKcEqual) {
                     String[] split = StudioTextUtils.splitDiacriticCharAndLabel(rawVal, gm.label);
                     String cleanData = split[0];
@@ -1270,8 +1329,12 @@ public final class StudioRuntimeCompiler {
                     if (kc == 0) {
                         kc = GboardBridge.resolveKeyCode(StudioTextUtils.resolveCharAction(cleanData)[0]);
                     }
-                    if (intent == null && (gm.keycode == null || "ALPHABET".equalsIgnoreCase(gm.keycode) || "PLAIN_TEXT".equalsIgnoreCase(gm.keycode))) {
-                        intent = StudioTextUtils.resolveCharAction(cleanData)[1];
+                    if (intent == null) {
+                        if ("PLAIN_TEXT".equalsIgnoreCase(gm.keycode)) {
+                            intent = "COMMIT";
+                        } else if (gm.keycode == null || "ALPHABET".equalsIgnoreCase(gm.keycode)) {
+                            intent = StudioTextUtils.resolveCharAction(cleanData)[1];
+                        }
                     }
                 }
             }
@@ -1422,7 +1485,11 @@ public final class StudioRuntimeCompiler {
                 case "FLOAT_KEYBOARD":
                     return isBottomRow ? "bottom_dark" : "dark";
                 case "SHIFT":
+                case "CAPS_LOCK":
                 case "DELETE":
+                case "HIDE_KEYBOARD":
+                case "UNDO":
+                case "REDO":
                 case "TAB":
                 case "ESCAPE":
                 case "SWITCH_SUB_CATEGORY":
@@ -1515,7 +1582,7 @@ public final class StudioRuntimeCompiler {
             List<KeyboardViewDef.MotionEventHandlerInfo> out = new ArrayList<>();
             for (MotionHandlerSpec mh : spec.motionEventHandlers) {
                 if (mh == null || mh.className == null || mh.className.isEmpty()) continue;
-                if (!spec.gestureTyping && mh.className.contains("LatinGestureMotionEventHandler")) continue;
+                if (!spec.gestureTyping && mh.className.contains("GestureMotionEventHandler")) continue;
                 out.add(new KeyboardViewDef.MotionEventHandlerInfo(mh.className, mh.preferenceKey, mh.reversePreference));
             }
             if (!out.isEmpty()) {
@@ -1645,6 +1712,14 @@ public final class StudioRuntimeCompiler {
             if (s != null && !s.isEmpty()) return s;
         }
         return vals[vals.length - 1];
+    }
+
+    private static <V> Map<String, V> inheritLayerMap(Map<String, V> base, boolean dropLongPress) {
+        if (base == null || base.isEmpty()) return base;
+        if (!dropLongPress || !base.containsKey("long_press")) return base;
+        Map<String, V> copy = new LinkedHashMap<>(base);
+        copy.remove("long_press");
+        return copy;
     }
 
     private static boolean eqStr(String a, String b) {

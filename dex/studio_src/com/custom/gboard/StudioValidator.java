@@ -27,8 +27,8 @@ public final class StudioValidator {
             res.errors.add("Layout must have at least one non-empty row in 'rows'.");
             return res;
         }
-        if (spec.candidateTextSizeRatio <= 0.0f) {
-            res.errors.add("'candidate_text_size_ratio' must be positive.");
+        if (!Float.isFinite(spec.candidateTextSizeRatio) || spec.candidateTextSizeRatio <= 0.0f) {
+            res.errors.add("'candidate_text_size_ratio' must be a finite positive number.");
         }
         if (spec.persistentStates != null && !spec.persistentStates.isEmpty()
             && !spec.persistentStates.equalsIgnoreCase("NONE")
@@ -50,9 +50,13 @@ public final class StudioValidator {
             double totalWeight = 0.0;
             for (int c = 0; c < row.size(); c++) {
                 KeySpec k = row.get(c);
+                if (k == null) {
+                    res.errors.add("Row " + (r + 1) + " Key " + (c + 1) + " is null.");
+                    continue;
+                }
                 double w = k.effectiveWeight();
-                if (w <= 0.0) {
-                    res.errors.add("Row " + (r + 1) + " Key " + (c + 1) + ": weight must be > 0.");
+                if (!Double.isFinite(w) || w <= 0.0) {
+                    res.errors.add("Row " + (r + 1) + " Key " + (c + 1) + ": weight must be a finite number > 0.");
                 }
                 totalWeight += w;
                 if (k.id != null) {
@@ -85,13 +89,76 @@ public final class StudioValidator {
 
         if (spec.altPages != null) {
             for (Map.Entry<String, List<List<KeySpec>>> en : spec.altPages.entrySet()) {
+                String pName = en.getKey();
+                if (pName == null || pName.trim().isEmpty()) {
+                    res.errors.add("alt_pages contains an empty page name.");
+                }
                 List<List<KeySpec>> pRows = en.getValue();
                 if (pRows == null || pRows.size() != spec.rows.size()) {
-                    res.errors.add("alt_pages['" + en.getKey() + "'] row count must match 'rows' (" + spec.rows.size() + ").");
+                    res.errors.add("alt_pages['" + pName + "'] row count must match 'rows' (" + spec.rows.size() + ").");
                 } else {
                     for (int r = 0; r < spec.rows.size(); r++) {
-                        if (pRows.get(r).size() != spec.rows.get(r).size()) {
-                            res.errors.add("alt_pages['" + en.getKey() + "'] row " + (r + 1) + " key count must match base row (" + spec.rows.get(r).size() + ").");
+                        List<KeySpec> baseRow = spec.rows.get(r);
+                        List<KeySpec> altRow = pRows.get(r);
+                        if (baseRow == null) continue;
+                        if (altRow == null || altRow.size() != baseRow.size()) {
+                            res.errors.add("alt_pages['" + pName + "'] row " + (r + 1) + " key count must match base row (" + baseRow.size() + ").");
+                            continue;
+                        }
+                        for (int c = 0; c < altRow.size(); c++) {
+                            KeySpec ak = altRow.get(c);
+                            if (ak == null) {
+                                res.errors.add("alt_pages['" + pName + "'] row " + (r + 1) + " key " + (c + 1) + " is null.");
+                                continue;
+                            }
+                            double aw = ak.effectiveWeight();
+                            if (!Double.isFinite(aw) || aw <= 0.0) {
+                                res.errors.add("alt_pages['" + pName + "'] row " + (r + 1) + " key " + (c + 1) + ": weight must be a finite number > 0.");
+                            }
+                            if (ak.special != null && !ak.special.isEmpty() && !StudioLayoutModel.SPECIAL_CONFIGS.containsKey(ak.special)) {
+                                res.errors.add("alt_pages['" + pName + "'] row " + (r + 1) + " key " + (c + 1) + ": unknown special '" + ak.special + "'.");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (spec.conditions != null) {
+            for (int i = 0; i < spec.conditions.size(); i++) {
+                StudioLayoutModel.ConditionSpec cs = spec.conditions.get(i);
+                if (cs == null) {
+                    res.errors.add("conditions[" + i + "] is null.");
+                    continue;
+                }
+                if (cs.scaling != null && (!Double.isFinite(cs.scaling) || cs.scaling <= 0.0)) {
+                    res.errors.add("conditions[" + i + "].scaling must be a finite number > 0.");
+                }
+                if (cs.rows != null) {
+                    if (cs.rows.length() == 0) {
+                        res.errors.add("conditions[" + i + "].rows must not be empty.");
+                    } else {
+                        for (int r = 0; r < cs.rows.length(); r++) {
+                            org.json.JSONArray cRow = cs.rows.optJSONArray(r);
+                            if (cRow == null || cRow.length() == 0) {
+                                res.errors.add("conditions[" + i + "].rows[" + r + "] must be a non-empty array.");
+                                continue;
+                            }
+                            for (int c = 0; c < cRow.length(); c++) {
+                                org.json.JSONObject ko = cRow.optJSONObject(c);
+                                if (ko == null) {
+                                    res.errors.add("conditions[" + i + "].rows[" + r + "][" + c + "] must be an object.");
+                                    continue;
+                                }
+                                KeySpec ck = StudioJsonCodec.parseKey(ko);
+                                double cw = ck.effectiveWeight();
+                                if (!Double.isFinite(cw) || cw <= 0.0) {
+                                    res.errors.add("conditions[" + i + "].rows[" + r + "][" + c + "]: weight must be a finite number > 0.");
+                                }
+                                if (ck.special != null && !ck.special.isEmpty() && !StudioLayoutModel.SPECIAL_CONFIGS.containsKey(ck.special)) {
+                                    res.errors.add("conditions[" + i + "].rows[" + r + "][" + c + "]: unknown special '" + ck.special + "'.");
+                                }
+                            }
                         }
                     }
                 }

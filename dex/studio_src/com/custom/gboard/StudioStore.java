@@ -64,22 +64,9 @@ public final class StudioStore {
         }
     }
 
-    private static File resolveRootDir(Context ctx) {
+    static File resolveRootDir(Context ctx) {
         Context storageCtx = ctx.getApplicationContext();
         if (storageCtx == null) storageCtx = ctx;
-        try {
-            if (android.os.Build.VERSION.SDK_INT >= 24) {
-                Context ceCtx = storageCtx;
-                try {
-                    File base = ceCtx.getFilesDir();
-                    if (base != null && (base.exists() || base.mkdirs())) {
-                        return new File(base, DIR_STUDIO);
-                    }
-                } catch (Throwable ignored) {}
-                Context deCtx = storageCtx.createDeviceProtectedStorageContext();
-                return new File(deCtx.getFilesDir(), DIR_STUDIO);
-            }
-        } catch (Throwable ignored) {}
         return new File(storageCtx.getFilesDir(), DIR_STUDIO);
     }
 
@@ -100,8 +87,12 @@ public final class StudioStore {
         if (!root.exists()) root.mkdirs();
         File layoutsDir = getLayoutsDir(ctx);
         File[] existing = layoutsDir.listFiles();
-        if (existing != null && existing.length > 0) {
-            return;
+        if (existing != null) {
+            for (File ef : existing) {
+                if (ef.isFile() && ef.getName().endsWith(".json")) {
+                    return;
+                }
+            }
         }
         String firstId = null;
         List<String> seededIds = new ArrayList<>();
@@ -112,7 +103,10 @@ public final class StudioStore {
                 java.util.Arrays.sort(presets);
                 for (String p : presets) {
                     if (!p.endsWith(".json")) continue;
-                    String raw = readStream(am.open("gl_studio/presets/" + p));
+                    String raw;
+                    try (InputStream is = am.open("gl_studio/presets/" + p)) {
+                        raw = readStream(is);
+                    }
                     LayoutSpec spec = StudioJsonCodec.fromJsonString(raw);
                     if (spec.studioId == null || spec.studioId.isEmpty()) {
                         spec.studioId = sanitizeId(p.substring(0, p.length() - 5));
@@ -163,19 +157,19 @@ public final class StudioStore {
         if (f.isFile()) {
             try {
                 JSONObject o = new JSONObject(readFile(f));
-                idx.activeLayoutId = o.optString("active_layout_id", "");
+                idx.activeLayoutId = optStr(o, "active_layout_id", "");
                 idx.revision = o.optInt("revision", 1);
-                String qb = o.optString("quick_bar_mode", "always");
+                String qb = optStr(o, "quick_bar_mode", "always");
                 if ("always".equals(qb) || "pinned".equals(qb) || "hidden".equals(qb)) {
                     idx.quickBarMode = qb;
                 }
                 JSONObject sb = o.optJSONObject("slot_bindings");
                 if (idx.activeLayoutId.isEmpty() && sb != null) {
-                    idx.activeLayoutId = sb.optString("gl_studio_prime", "");
+                    idx.activeLayoutId = optStr(sb, "gl_studio_prime", "");
                     if (idx.activeLayoutId.isEmpty()) {
                         Iterator<String> sit = sb.keys();
                         while (sit.hasNext() && idx.activeLayoutId.isEmpty()) {
-                            idx.activeLayoutId = sb.optString(sit.next(), "");
+                            idx.activeLayoutId = optStr(sb, sit.next(), "");
                         }
                     }
                 }
@@ -183,19 +177,19 @@ public final class StudioStore {
                 if (pinArr != null) {
                     LinkedHashSet<String> seen = new LinkedHashSet<>();
                     for (int i = 0; i < pinArr.length(); i++) {
-                        String pid = pinArr.optString(i, "");
+                        String pid = pinArr.isNull(i) ? "" : pinArr.optString(i, "");
                         if (!pid.isEmpty() && seen.add(pid)) idx.pinnedIds.add(pid);
                     }
                 } else if (sb != null) {
                     LinkedHashSet<String> seen = new LinkedHashSet<>();
                     String[] legacyKeys = {"gl_studio_prime", "gl_studio_slot_2", "gl_studio_slot_3", "gl_studio_slot_4"};
                     for (String lk : legacyKeys) {
-                        String pid = sb.optString(lk, "");
+                        String pid = optStr(sb, lk, "");
                         if (!pid.isEmpty() && seen.add(pid)) idx.pinnedIds.add(pid);
                     }
                     Iterator<String> sit = sb.keys();
                     while (sit.hasNext()) {
-                        String pid = sb.optString(sit.next(), "");
+                        String pid = optStr(sb, sit.next(), "");
                         if (!pid.isEmpty() && seen.add(pid)) idx.pinnedIds.add(pid);
                     }
                 }
@@ -203,7 +197,7 @@ public final class StudioStore {
                 if (enArr != null) {
                     LinkedHashSet<String> seenEn = new LinkedHashSet<>();
                     for (int i = 0; i < enArr.length(); i++) {
-                        String eid = enArr.optString(i, "");
+                        String eid = enArr.isNull(i) ? "" : enArr.optString(i, "");
                         if (!eid.isEmpty() && seenEn.add(eid)) idx.enabledIds.add(eid);
                     }
                 } else {
@@ -219,7 +213,7 @@ public final class StudioStore {
                 if (recArr != null) {
                     LinkedHashSet<String> seen = new LinkedHashSet<>();
                     for (int i = 0; i < recArr.length(); i++) {
-                        String rid = recArr.optString(i, "");
+                        String rid = recArr.isNull(i) ? "" : recArr.optString(i, "");
                         if (!rid.isEmpty() && seen.add(rid)) idx.recentIds.add(rid);
                     }
                 }
@@ -228,16 +222,41 @@ public final class StudioStore {
                     Iterator<String> it = ar.keys();
                     while (it.hasNext()) {
                         String k = it.next();
-                        String v = ar.optString(k, "");
+                        String v = optStr(ar, k, "");
                         if (!k.isEmpty() && !v.isEmpty()) idx.autoRules.put(k, v);
                     }
                 }
                 idx.pendingSubtypeSync = o.optBoolean("pending_subtype_sync", false);
                 idx.studioUserActive = o.optBoolean("studio_user_active", false);
                 idx.muxSchemaVersion = o.optInt("mux_schema_version", 0);
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                backupCorruptIndex(f);
+                android.util.Log.e("GboardStudio", "Corrupt index.json backed up to .corrupt.bak", t);
+            }
         }
         return idx;
+    }
+
+    private static void backupCorruptIndex(File f) {
+        try {
+            File bak = new File(f.getParentFile(), FILE_INDEX + ".corrupt.bak");
+            if (f.isFile()) {
+                if (bak.exists()) bak.delete();
+                if (!f.renameTo(bak)) {
+                    try (FileInputStream fis = new FileInputStream(f);
+                         FileOutputStream fos = new FileOutputStream(bak)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static String optStr(JSONObject o, String k, String def) {
+        if (o == null || !o.has(k) || o.isNull(k)) return def;
+        return o.optString(k, def);
     }
 
     private static synchronized void saveIndex(Context ctx, StudioIndex idx) {
@@ -255,7 +274,9 @@ public final class StudioStore {
             o.put("studio_user_active", idx.studioUserActive);
             o.put("mux_schema_version", idx.muxSchemaVersion);
             atomicWrite(new File(resolveRootDir(ctx), FILE_INDEX), o.toString(2));
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) {
+            android.util.Log.e("GboardStudio", "Failed to save index.json", t);
+        }
     }
 
     public static synchronized boolean isPendingSubtypeSync(Context ctx) {
@@ -349,38 +370,48 @@ public final class StudioStore {
         return resolveForEditor(ctx, null).spec;
     }
 
-    public static synchronized EditorMatch resolveForEditor(Context ctx, EditorInfo ei) {
-        ensureInitialized(ctx);
-        StudioIndex idx = loadIndex(ctx);
+    public static EditorMatch resolveForEditor(Context ctx, EditorInfo ei) {
+        LayoutSpec spec;
         String matchedRule = null;
-        String targetId = null;
+        boolean needsNotify = false;
+        synchronized (StudioStore.class) {
+            ensureInitialized(ctx);
+            StudioIndex idx = loadIndex(ctx);
+            String targetId = null;
 
-        if (ei != null && !idx.autoRules.isEmpty()) {
-            String[] cands = resolveAutoRuleCandidates(ei);
-            for (String cand : cands) {
-                String mapped = idx.autoRules.get(cand);
-                if (mapped != null && !mapped.isEmpty() && loadLayout(ctx, mapped) != null) {
-                    matchedRule = cand;
-                    targetId = mapped;
-                    break;
+            if (ei != null && !idx.autoRules.isEmpty()) {
+                String[] cands = resolveAutoRuleCandidates(ei);
+                for (String cand : cands) {
+                    String mapped = idx.autoRules.get(cand);
+                    if (mapped != null && !mapped.isEmpty() && loadLayout(ctx, mapped) != null) {
+                        matchedRule = cand;
+                        targetId = mapped;
+                        break;
+                    }
+                }
+            }
+            if (targetId == null || targetId.isEmpty()) {
+                targetId = idx.activeLayoutId;
+            }
+            spec = loadLayout(ctx, targetId);
+            if (spec == null) {
+                List<LayoutSpec> all = listLayouts(ctx);
+                if (!all.isEmpty()) {
+                    spec = all.get(0);
+                    idx.activeLayoutId = spec.studioId;
+                    saveIndex(ctx, idx);
+                } else {
+                    spec = buildStarterQwerty();
+                    if (saveLayoutLocked(ctx, spec, true)) {
+                        setActiveLayoutLocked(ctx, spec.studioId);
+                        needsNotify = true;
+                    }
                 }
             }
         }
-        if (targetId == null || targetId.isEmpty()) {
-            targetId = idx.activeLayoutId;
-        }
-        LayoutSpec spec = loadLayout(ctx, targetId);
-        if (spec == null) {
-            List<LayoutSpec> all = listLayouts(ctx);
-            if (!all.isEmpty()) {
-                spec = all.get(0);
-                idx.activeLayoutId = spec.studioId;
-                saveIndex(ctx, idx);
-            } else {
-                spec = buildStarterQwerty();
-                saveLayout(ctx, spec);
-                setActiveLayout(ctx, spec.studioId);
-            }
+        if (needsNotify) {
+            publishDynamicShortcuts(ctx);
+            notifySubtypesChanged(ctx);
         }
         return new EditorMatch(spec, matchedRule);
     }
@@ -418,31 +449,81 @@ public final class StudioStore {
         return keys.toArray(new String[0]);
     }
 
-    public static synchronized void saveLayout(Context ctx, LayoutSpec spec) {
+    public static void saveLayout(Context ctx, LayoutSpec spec) {
         saveLayoutInternal(ctx, spec, true);
     }
 
-    private static synchronized void saveLayoutInternal(Context ctx, LayoutSpec spec, boolean bumpRev) {
-        if (spec.studioId == null || spec.studioId.isEmpty()) {
-            spec.studioId = generateId(spec.variant != null ? spec.variant : spec.name);
+    private static void saveLayoutInternal(Context ctx, LayoutSpec spec, boolean bumpRev) {
+        boolean shouldNotify;
+        synchronized (StudioStore.class) {
+            shouldNotify = saveLayoutLocked(ctx, spec, bumpRev);
         }
-        spec.updatedAtMs = System.currentTimeMillis();
-        File f = new File(getLayoutsDir(ctx), sanitizeId(spec.studioId) + ".json");
-        try {
-            atomicWrite(f, StudioJsonCodec.toJsonString(spec, true));
-        } catch (Throwable ignored) {}
-        if (bumpRev) {
-            StudioIndex idx = loadIndex(ctx);
-            idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
-            idx.studioUserActive = true;
-            idx.pendingSubtypeSync = true;
-            saveIndex(ctx, idx);
+        if (shouldNotify) {
             publishDynamicShortcuts(ctx);
             notifySubtypesChanged(ctx);
         }
     }
 
-    public static synchronized void setActiveLayout(Context ctx, String studioId) {
+    private static String readStudioIdFromFile(File f) {
+        try {
+            JSONObject o = new JSONObject(readFile(f));
+            return optStr(o, "_studio_id", "");
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean saveLayoutLocked(Context ctx, LayoutSpec spec, boolean bumpRev) {
+        if (spec.studioId == null || spec.studioId.isEmpty()) {
+            spec.studioId = generateId(spec.variant != null ? spec.variant : spec.name);
+        }
+        File layoutsDir = getLayoutsDir(ctx);
+        String safeKey = sanitizeId(spec.studioId);
+        File f = new File(layoutsDir, safeKey + ".json");
+        if (f.isFile()) {
+            String existingId = readStudioIdFromFile(f);
+            if (existingId != null && !existingId.isEmpty() && !existingId.equals(spec.studioId)) {
+                int suffix = 2;
+                while (true) {
+                    String candId = safeKey + "_" + suffix;
+                    File candFile = new File(layoutsDir, candId + ".json");
+                    if (!candFile.isFile()) {
+                        spec.studioId = candId;
+                        f = candFile;
+                        break;
+                    }
+                    suffix++;
+                }
+            }
+        }
+        spec.updatedAtMs = System.currentTimeMillis();
+        boolean saved = false;
+        try {
+            atomicWrite(f, StudioJsonCodec.toJsonString(spec, true));
+            saved = true;
+        } catch (Throwable t) {
+            android.util.Log.e("GboardStudio", "Failed to save layout " + spec.studioId, t);
+        }
+        if (saved && bumpRev) {
+            StudioIndex idx = loadIndex(ctx);
+            idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
+            idx.studioUserActive = true;
+            idx.pendingSubtypeSync = true;
+            saveIndex(ctx, idx);
+            return true;
+        }
+        return false;
+    }
+
+    public static void setActiveLayout(Context ctx, String studioId) {
+        synchronized (StudioStore.class) {
+            setActiveLayoutLocked(ctx, studioId);
+        }
+        publishDynamicShortcuts(ctx);
+        notifySubtypesChanged(ctx);
+    }
+
+    private static void setActiveLayoutLocked(Context ctx, String studioId) {
         StudioIndex idx = loadIndex(ctx);
         idx.activeLayoutId = studioId != null ? studioId : "";
         if (!idx.activeLayoutId.isEmpty()) {
@@ -459,12 +540,20 @@ public final class StudioStore {
         idx.studioUserActive = true;
         idx.pendingSubtypeSync = true;
         saveIndex(ctx, idx);
-        publishDynamicShortcuts(ctx);
-        notifySubtypesChanged(ctx);
     }
 
-    public static synchronized boolean toggleEnabled(Context ctx, String studioId) {
+    public static boolean toggleEnabled(Context ctx, String studioId) {
         if (studioId == null || studioId.isEmpty()) return false;
+        boolean nowEnabled;
+        synchronized (StudioStore.class) {
+            nowEnabled = toggleEnabledLocked(ctx, studioId);
+        }
+        publishDynamicShortcuts(ctx);
+        notifySubtypesChanged(ctx);
+        return nowEnabled;
+    }
+
+    private static boolean toggleEnabledLocked(Context ctx, String studioId) {
         StudioIndex idx = loadIndex(ctx);
         boolean nowEnabled;
         if (idx.enabledIds.contains(studioId)) {
@@ -489,17 +578,24 @@ public final class StudioStore {
         idx.studioUserActive = true;
         idx.pendingSubtypeSync = true;
         saveIndex(ctx, idx);
-        publishDynamicShortcuts(ctx);
-        notifySubtypesChanged(ctx);
         return nowEnabled;
     }
 
-    public static synchronized void setLayoutEnabled(Context ctx, String studioId, boolean enabled) {
+    public static void setLayoutEnabled(Context ctx, String studioId, boolean enabled) {
         if (studioId == null || studioId.isEmpty()) return;
-        StudioIndex idx = loadIndex(ctx);
-        boolean currentlyEnabled = idx.enabledIds.contains(studioId);
-        if (currentlyEnabled == enabled) return;
-        toggleEnabled(ctx, studioId);
+        boolean changed = false;
+        synchronized (StudioStore.class) {
+            StudioIndex idx = loadIndex(ctx);
+            boolean currentlyEnabled = idx.enabledIds.contains(studioId);
+            if (currentlyEnabled != enabled) {
+                toggleEnabledLocked(ctx, studioId);
+                changed = true;
+            }
+        }
+        if (changed) {
+            publishDynamicShortcuts(ctx);
+            notifySubtypesChanged(ctx);
+        }
     }
 
     public static synchronized boolean togglePin(Context ctx, String studioId) {
@@ -529,19 +625,21 @@ public final class StudioStore {
         saveIndex(ctx, idx);
     }
 
-    public static synchronized void reorderEnabledIds(Context ctx, List<String> newOrder) {
+    public static void reorderEnabledIds(Context ctx, List<String> newOrder) {
         if (newOrder == null || newOrder.isEmpty()) return;
-        StudioIndex idx = loadIndex(ctx);
-        LinkedHashSet<String> clean = new LinkedHashSet<>();
-        for (String id : newOrder) {
-            if (id != null && !id.isEmpty()) clean.add(id);
+        synchronized (StudioStore.class) {
+            StudioIndex idx = loadIndex(ctx);
+            LinkedHashSet<String> clean = new LinkedHashSet<>();
+            for (String id : newOrder) {
+                if (id != null && !id.isEmpty()) clean.add(id);
+            }
+            for (String old : idx.enabledIds) clean.add(old);
+            idx.enabledIds = new ArrayList<>(clean);
+            idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
+            idx.studioUserActive = true;
+            idx.pendingSubtypeSync = true;
+            saveIndex(ctx, idx);
         }
-        for (String old : idx.enabledIds) clean.add(old);
-        idx.enabledIds = new ArrayList<>(clean);
-        idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
-        idx.studioUserActive = true;
-        idx.pendingSubtypeSync = true;
-        saveIndex(ctx, idx);
         publishDynamicShortcuts(ctx);
         notifySubtypesChanged(ctx);
     }
@@ -651,25 +749,28 @@ public final class StudioStore {
         return all;
     }
 
-    public static synchronized boolean deleteLayout(Context ctx, String studioId) {
+    public static boolean deleteLayout(Context ctx, String studioId) {
         if (studioId == null || studioId.isEmpty()) return false;
-        File f = new File(getLayoutsDir(ctx), sanitizeId(studioId) + ".json");
-        boolean ok = f.delete();
-        StudioIndex idx = loadIndex(ctx);
-        idx.enabledIds.remove(studioId);
-        if (studioId.equals(idx.activeLayoutId)) {
-            idx.activeLayoutId = !idx.enabledIds.isEmpty() ? idx.enabledIds.get(0) : "";
+        boolean ok;
+        synchronized (StudioStore.class) {
+            File f = new File(getLayoutsDir(ctx), sanitizeId(studioId) + ".json");
+            ok = f.delete();
+            StudioIndex idx = loadIndex(ctx);
+            idx.enabledIds.remove(studioId);
+            if (studioId.equals(idx.activeLayoutId)) {
+                idx.activeLayoutId = !idx.enabledIds.isEmpty() ? idx.enabledIds.get(0) : "";
+            }
+            idx.pinnedIds.remove(studioId);
+            idx.recentIds.remove(studioId);
+            Iterator<Map.Entry<String, String>> it = idx.autoRules.entrySet().iterator();
+            while (it.hasNext()) {
+                if (studioId.equals(it.next().getValue())) it.remove();
+            }
+            idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
+            idx.studioUserActive = true;
+            idx.pendingSubtypeSync = true;
+            saveIndex(ctx, idx);
         }
-        idx.pinnedIds.remove(studioId);
-        idx.recentIds.remove(studioId);
-        Iterator<Map.Entry<String, String>> it = idx.autoRules.entrySet().iterator();
-        while (it.hasNext()) {
-            if (studioId.equals(it.next().getValue())) it.remove();
-        }
-        idx.revision = Math.max(idx.revision + 1, sMemRevision.incrementAndGet());
-        idx.studioUserActive = true;
-        idx.pendingSubtypeSync = true;
-        saveIndex(ctx, idx);
         publishDynamicShortcuts(ctx);
         notifySubtypesChanged(ctx);
         return ok;
@@ -902,17 +1003,22 @@ public final class StudioStore {
 
     private static void atomicWrite(File dst, String content) throws Exception {
         File parent = dst.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        File tmp = new File(parent, dst.getName() + ".tmp");
-        try (FileOutputStream fos = new FileOutputStream(tmp)) {
-            fos.write(content.getBytes(StandardCharsets.UTF_8));
-            fos.getFD().sync();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new java.io.IOException("Failed to create directory: " + parent);
         }
-        if (!tmp.renameTo(dst)) {
-            try (FileOutputStream fos = new FileOutputStream(dst)) {
+        File tmp = File.createTempFile("." + dst.getName() + ".", ".tmp", parent);
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(content.getBytes(StandardCharsets.UTF_8));
+                fos.getFD().sync();
             }
-            tmp.delete();
+            if (!tmp.renameTo(dst)) {
+                throw new java.io.IOException("Atomic rename failed: " + tmp + " -> " + dst);
+            }
+        } finally {
+            if (tmp.exists()) {
+                tmp.delete();
+            }
         }
     }
 
@@ -923,10 +1029,12 @@ public final class StudioStore {
     }
 
     public static String readStream(InputStream is) throws Exception {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
-        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        try (InputStream in = is) {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) baos.write(buf, 0, n);
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 }

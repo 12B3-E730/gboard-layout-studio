@@ -154,8 +154,10 @@ def build() -> Path:
     d8_bin = find_d8()
     apktool_jar = find_apktool_jar()
 
-    if not (DEX_DIR / "SmaliAsm.class").is_file():
-        run(["javac", "-cp", str(apktool_jar), str(DEX_DIR / "SmaliAsm.java")])
+    smali_asm_java = DEX_DIR / "SmaliAsm.java"
+    smali_asm_class = DEX_DIR / "SmaliAsm.class"
+    if not smali_asm_class.is_file() or smali_asm_java.stat().st_mtime_ns > smali_asm_class.stat().st_mtime_ns:
+        run(["javac", "-encoding", "UTF-8", "-cp", str(apktool_jar), str(smali_asm_java)])
 
     stub_files = sorted(str(p) for p in STUBS_DIR.rglob("*.java"))
     src_files = sorted(str(p) for p in SRC_DIR.rglob("*.java"))
@@ -183,7 +185,7 @@ def build() -> Path:
         if hosted_iface.is_file():
             stub_inputs.append(str(hosted_iface))
         run([
-            "javac", "-source", "8", "-target", "8", "-Xlint:-options",
+            "javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-Xlint:-options",
             "-bootclasspath", str(android_jar),
             "-d", str(stubs_cls),
             *stub_inputs,
@@ -191,7 +193,7 @@ def build() -> Path:
 
         # 2. Compile Studio Java sources against stubs
         run([
-            "javac", "-source", "8", "-target", "8", "-Xlint:-options",
+            "javac", "-encoding", "UTF-8", "-source", "8", "-target", "8", "-Xlint:-options",
             "-bootclasspath", str(android_jar),
             "-cp", str(stubs_cls),
             "-d", str(studio_cls),

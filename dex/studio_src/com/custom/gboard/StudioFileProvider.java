@@ -15,8 +15,7 @@ import java.io.IOException;
 public final class StudioFileProvider extends ContentProvider {
 
     public static File getExportsDir(Context ctx) {
-        Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
-        File dir = new File(new File(app.getFilesDir(), "gl_studio"), "exports");
+        File dir = new File(StudioStore.resolveRootDir(ctx), "exports");
         if (!dir.exists()) dir.mkdirs();
         return dir;
     }
@@ -44,7 +43,7 @@ public final class StudioFileProvider extends ContentProvider {
             throw new FileNotFoundException("Invalid Studio export URI: " + uri);
         }
         String name = segs.get(1);
-        if (name == null || name.isEmpty() || name.contains("/") || name.contains("..")) {
+        if (name == null || name.isEmpty() || name.contains("/") || ".".equals(name) || "..".equals(name)) {
             throw new FileNotFoundException("Invalid export filename");
         }
         File dir = getExportsDir(ctx);
@@ -68,9 +67,10 @@ public final class StudioFileProvider extends ContentProvider {
     public String getType(Uri uri) {
         String name = uri != null ? uri.getLastPathSegment() : "";
         if (name != null) {
-            if (name.endsWith(".zip")) return "application/zip";
-            if (name.endsWith(".json")) return "application/json";
-            if (name.endsWith(".xml")) return "text/xml";
+            String lo = name.toLowerCase(java.util.Locale.ROOT);
+            if (lo.endsWith(".zip")) return "application/zip";
+            if (lo.endsWith(".json")) return "application/json";
+            if (lo.endsWith(".xml")) return "text/xml";
         }
         return "application/octet-stream";
     }

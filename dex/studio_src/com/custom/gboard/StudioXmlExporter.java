@@ -230,11 +230,15 @@ public final class StudioXmlExporter {
                     trig != null ? trig : k.data, k.label, k.intention, k.popupLabels,
                     k.popupKeycode, k.popupIntention, splitter, isDynTarget,
                     extracted.multiPopupCoords.contains(coord), tokens,
-                    k.slideSensitivity, k.popupTiming, k.multiTouch, k.flickPopup, k.flickCenterLabel
+                    k.slideSensitivity, k.popupTiming, k.multiTouch, k.flickPopup, k.flickCenterLabel, k.icon
                 );
 
                 StateLayerSpec shSpec = k.states.containsKey("SHIFT") ? k.states.get("SHIFT") : k.states.get("SHIFTED");
-                String autoSh = (hasShift && StudioTextUtils.isAllLetters(k.charVal)
+                boolean isTextKeycode = k.keycode == null || k.keycode.isEmpty()
+                    || "ALPHABET".equalsIgnoreCase(k.keycode)
+                    || "PLAIN_TEXT".equalsIgnoreCase(k.keycode)
+                    || "DEAD_KEY".equalsIgnoreCase(k.keycode);
+                String autoSh = (isTextKeycode && hasShift && StudioTextUtils.isAllLetters(k.charVal)
                     && !StudioTextUtils.smartUpper(k.charVal).equals(k.charVal))
                     ? StudioTextUtils.smartUpper(k.charVal) : null;
                 boolean hasSh = (k.shiftChar != null && !k.shiftChar.isEmpty())
@@ -243,9 +247,11 @@ public final class StudioXmlExporter {
                     || (k.shiftIntention != null && !k.shiftIntention.isEmpty())
                     || shSpec != null || k.shiftPopup != null || k.shiftPopupLabels != null || autoSh != null;
                 boolean keyUpPop = k.uppercasePopup != null ? k.uppercasePopup : keyDefaultUpper;
+                String resolvedShCh = null;
 
                 if (hasSh) {
                     String shCh = firstNonEmpty(k.shiftChar, shSpec != null ? shSpec.charVal : null, autoSh, k.charVal);
+                    resolvedShCh = shCh;
                     List<String> shPop = shSpec != null && shSpec.popup != null ? shSpec.popup
                         : (k.shiftPopup != null ? k.shiftPopup
                         : ((keyUpPop && !eq(shCh, k.charVal)) ? StudioTextUtils.uppercasePopupItems(k.popup) : k.popup));
@@ -265,7 +271,7 @@ public final class StudioXmlExporter {
                         shSpec != null && shSpec.popupKeycode != null ? shSpec.popupKeycode : k.popupKeycode,
                         shSpec != null && shSpec.popupIntention != null ? shSpec.popupIntention : k.popupIntention,
                         splitter, isDynTarget, extracted.multiPopupCoords.contains(coord), tokens,
-                        null, null, k.multiTouch, false, null
+                        null, null, k.multiTouch, false, null, k.icon
                     );
                 } else {
                     shiftMap.put(coord, idPrefix);
@@ -274,10 +280,13 @@ public final class StudioXmlExporter {
                 StateLayerSpec capSpec = k.states.containsKey("CAPS_LOCK") ? k.states.get("CAPS_LOCK") : k.states.get("CAPS");
                 if (capSpec != null || k.capsChar != null || k.capsLabel != null || k.capsKeycode != null
                     || k.capsIntention != null || k.capsPopup != null || k.capsPopupLabels != null) {
-                    String cpCh = firstNonEmpty(k.capsChar, capSpec != null ? capSpec.charVal : null, null, k.charVal);
+                    String cpCh = firstNonEmpty(k.capsChar, capSpec != null ? capSpec.charVal : null, resolvedShCh, k.charVal);
                     List<String> cpPop = capSpec != null && capSpec.popup != null ? capSpec.popup
                         : (k.capsPopup != null ? k.capsPopup
                         : ((keyUpPop && !eq(cpCh, k.charVal)) ? StudioTextUtils.uppercasePopupItems(k.popup) : k.popup));
+                    List<String> cpPlbl = capSpec != null && capSpec.popupLabels != null ? capSpec.popupLabels
+                        : (k.capsPopupLabels != null ? k.capsPopupLabels
+                        : ((keyUpPop && !eq(cpCh, k.charVal) && k.popupLabels != null) ? StudioTextUtils.uppercasePopupItems(k.popupLabels) : k.popupLabels));
                     String cpKc = capSpec != null && capSpec.keycode != null ? capSpec.keycode
                         : (k.capsKeycode != null ? k.capsKeycode : k.keycode);
                     String cpLbl = capSpec != null && capSpec.label != null ? capSpec.label : k.capsLabel;
@@ -288,9 +297,11 @@ public final class StudioXmlExporter {
                         sb, capId, cpCh, cpKc,
                         cpPop, null, null, null, cpLbl,
                         cpInt,
-                        capSpec != null && capSpec.popupLabels != null ? capSpec.popupLabels : k.capsPopupLabels,
-                        k.popupKeycode, k.popupIntention, splitter, isDynTarget, false, tokens,
-                        null, null, k.multiTouch, false, null
+                        cpPlbl,
+                        capSpec != null && capSpec.popupKeycode != null ? capSpec.popupKeycode : k.popupKeycode,
+                        capSpec != null && capSpec.popupIntention != null ? capSpec.popupIntention : k.popupIntention,
+                        splitter, isDynTarget, false, tokens,
+                        null, null, k.multiTouch, false, null, k.icon
                     );
                 } else {
                     capsMap.put(coord, shiftMap.get(coord));
@@ -306,7 +317,7 @@ public final class StudioXmlExporter {
                         altSpec != null ? altSpec.popup : null, null, null, null,
                         altSpec != null ? altSpec.label : null, altSpec != null ? altSpec.intention : null,
                         altSpec != null ? altSpec.popupLabels : null, null, null, splitter, false, false, tokens,
-                        null, null, null, false, null
+                        null, null, null, false, null, k.icon
                     );
                 } else {
                     altMap.put(coord, idPrefix);
@@ -345,7 +356,7 @@ public final class StudioXmlExporter {
                                 sb, pid, pk.charVal, pk.keycode, pk.popup, pk.gestures, pk.gestureMeta,
                                 effectiveTrigger(pk), pk.label, pk.intention, pk.popupLabels,
                                 pk.popupKeycode, pk.popupIntention, splitter, false, false, tokens,
-                                pk.slideSensitivity, pk.popupTiming, pk.multiTouch, pk.flickPopup, pk.flickCenterLabel
+                                pk.slideSensitivity, pk.popupTiming, pk.multiTouch, pk.flickPopup, pk.flickCenterLabel, pk.icon
                             );
                             pMap.put(coord, pid);
                         }
@@ -377,7 +388,8 @@ public final class StudioXmlExporter {
 
         if (spec.conditions != null) {
             for (ConditionSpec cs : spec.conditions) {
-                sb.append("    <if ").append(esc(cs.ifExpr));
+                sb.append("    <if");
+                appendIfAttributes(sb, cs.ifExpr);
                 if (cs.scaling != null) {
                     sb.append(" scaling=\"").append(String.format(Locale.US, "%.2f", cs.scaling)).append("\"");
                 }
@@ -409,7 +421,7 @@ public final class StudioXmlExporter {
     }
 
     private static void emitSpecialXml(StringBuilder sb, String keyId, KeySpec k, SpecialConfig cfg, StudioThemeTokens tokens) {
-        boolean customLbl = k.label != null && !k.label.isEmpty() && (k.icon == null || k.icon.isEmpty());
+        boolean customLbl = k.label != null && !k.label.trim().isEmpty() && (k.icon == null || k.icon.isEmpty());
         String rawIcon = (k.icon != null && !k.icon.isEmpty()) ? k.icon : cfg.icon;
         String nativeIcon = StudioLayoutModel.defaultIconForSpecial(cfg.name, tokens);
         String icon = customLbl ? null : (
@@ -417,14 +429,15 @@ public final class StudioXmlExporter {
                 ? nativeIcon : (rawIcon != null && !rawIcon.isEmpty() ? rawIcon : nativeIcon)
         );
         String label = customLbl ? k.label : (k.label != null && !k.label.isEmpty() ? k.label : cfg.label);
+        boolean emitIcon = icon != null && !icon.isEmpty() && (!"SPACE".equals(cfg.name) || label == null || label.trim().isEmpty());
         String kc = (k.keycode != null && !k.keycode.isEmpty()) ? k.keycode : cfg.keycode;
         String dataVal = (k.data != null && !k.data.isEmpty()) ? k.data : cfg.data;
         String lay = "@layout/gl_softkey_standard";
         if (tokens != null && tokens.rawJson != null) {
-            if ("SPACE".equals(cfg.name) && !tokens.rawJson.optString("space_layout", "").isEmpty()) {
-                lay = tokens.rawJson.optString("space_layout");
-            } else if (icon != null && !icon.isEmpty() && !tokens.rawJson.optString("func_icon_layout", "").isEmpty()) {
+            if (emitIcon && !tokens.rawJson.optString("func_icon_layout", "").isEmpty()) {
                 lay = tokens.rawJson.optString("func_icon_layout");
+            } else if ("SPACE".equals(cfg.name) && !tokens.rawJson.optString("space_layout", "").isEmpty()) {
+                lay = tokens.rawJson.optString("space_layout");
             } else if (!tokens.rawJson.optString("func_label_layout", "").isEmpty()) {
                 lay = tokens.rawJson.optString("func_label_layout");
             } else if (!tokens.rawJson.optString("qwerty_label_layout", "").isEmpty()) {
@@ -442,6 +455,10 @@ public final class StudioXmlExporter {
         seen.add("PRESS");
         if (cfg.extraActions != null) {
             for (String[] ex : cfg.extraActions) {
+                String prop = ex[0].toLowerCase(Locale.ROOT);
+                boolean overridden = (k.gestures != null && k.gestures.containsKey(prop))
+                    || (k.gestureMeta != null && k.gestureMeta.containsKey(prop));
+                if (overridden) continue;
                 seen.add(ex[0]);
                 appendActionTag(sb, ex[0], ex[1], ex[2], null, null, null, "true".equals(ex[3]), false);
             }
@@ -462,7 +479,7 @@ public final class StudioXmlExporter {
                 seen.add(at);
             }
         }
-        if (icon != null && !icon.isEmpty()) {
+        if (emitIcon) {
             sb.append("            <icon location=\"").append(esc(iconLoc)).append("\" value=\"").append(esc(icon)).append("\"/>\n");
         } else if (label != null && !label.isEmpty()) {
             String lblLoc = "@id/gl_softkey_label";
@@ -483,19 +500,21 @@ public final class StudioXmlExporter {
         Map<String, String> gestures, Map<String, GestureMeta> gestureMeta, String dataOverride, String labelOverride, String explicitIntent,
         List<String> popupLabels, String popupKc, Object popupIntent, String splitter,
         boolean forceLabelTag, boolean forceRectPopup, StudioThemeTokens tokens,
-        String slideSensitivity, String popupTiming, Boolean multiTouch, boolean flickPopup, String flickCenterLabel
+        String slideSensitivity, String popupTiming, Boolean multiTouch, boolean flickPopup, String flickCenterLabel, String iconRef
     ) {
         String[] sp = StudioTextUtils.splitDiacriticCharAndLabel(rawChar, labelOverride);
         String cleanCh = sp[0];
         String autoLbl = sp[1];
         String[] resolved = StudioTextUtils.resolveCharAction(cleanCh);
         String kc = (explicitKc != null && !explicitKc.isEmpty())
-            ? (StudioLayoutModel.STANDARD_KEYCODES.containsKey(explicitKc) ? StudioLayoutModel.STANDARD_KEYCODES.get(explicitKc) : explicitKc)
+            ? resolveExplicitKeyCode(explicitKc)
             : resolved[0];
         String intent = (explicitIntent != null && !explicitIntent.isEmpty())
             ? StudioTextUtils.normalizeIntentionToken(explicitIntent)
             : (explicitKc != null && !explicitKc.isEmpty()
-                ? (("ALPHABET".equalsIgnoreCase(kc) || "PLAIN_TEXT".equalsIgnoreCase(kc)) ? resolved[1] : null)
+                ? ("PLAIN_TEXT".equalsIgnoreCase(kc)
+                    ? "COMMIT"
+                    : ("ALPHABET".equalsIgnoreCase(kc) ? resolved[1] : null))
                 : resolved[1]);
         String dataStr = (dataOverride != null && !dataOverride.isEmpty()) ? dataOverride : resolved[2];
         String dispLbl = autoLbl != null ? autoLbl : cleanCh;
@@ -504,15 +523,21 @@ public final class StudioXmlExporter {
             : (!dispLbl.isEmpty() ? dispLbl : cleanCh);
         String pressPopLay = flickPopup ? "@layout/popup_bubble_ja_support" : null;
 
+        boolean iconOnly = iconRef != null && !iconRef.isEmpty() && dispLbl.isEmpty() && cleanCh.isEmpty();
         String chLay = "@layout/gl_softkey_standard";
         String chLoc = "@id/gl_softkey_label";
+        String chIconLoc = "@id/gl_softkey_icon";
         if (tokens != null && tokens.rawJson != null) {
             String dynL = tokens.rawJson.optString("dynamic_label_layout", "");
             String qL = tokens.rawJson.optString("qwerty_label_layout", "");
-            if (forceLabelTag && !dynL.isEmpty()) chLay = dynL;
+            String fiL = tokens.rawJson.optString("func_icon_layout", "");
+            if (iconOnly && !fiL.isEmpty()) chLay = fiL;
+            else if (forceLabelTag && !dynL.isEmpty()) chLay = dynL;
             else if (!qL.isEmpty()) chLay = qL;
             String qLoc = tokens.rawJson.optString("qwerty_label_id", "");
             if (!qLoc.isEmpty()) chLoc = qLoc;
+            String fiLoc = tokens.rawJson.optString("func_icon_id", "");
+            if (!fiLoc.isEmpty()) chIconLoc = fiLoc;
         }
         boolean hasPop = popups != null && !popups.isEmpty() && !(gestures != null && gestures.containsKey("long_press"));
         String effPt = (popupTiming != null && !popupTiming.isEmpty())
@@ -550,7 +575,10 @@ public final class StudioXmlExporter {
             String popLayout = (forceRectPopup && pDatas.size() == 1) ? "@layout/gl_popup_rect_placeholder" : null;
             appendActionTag(sb, "LONG_PRESS", lpKc, join(splitter, pDatas), lpIntent, join(splitter, pLbls), popLayout, false, false);
         }
-        if (!dispLbl.isEmpty() || forceLabelTag) {
+        if (iconOnly) {
+            String resolvedIcon = (tokens != null) ? tokens.mapLegacyGlIcRef(iconRef) : iconRef;
+            sb.append("            <icon location=\"").append(esc(chIconLoc)).append("\" value=\"").append(esc(resolvedIcon)).append("\"/>\n");
+        } else if (!dispLbl.isEmpty() || forceLabelTag) {
             sb.append("            <label location=\"").append(esc(chLoc)).append("\" value=\"").append(escAapt(dispLbl)).append("\"/>\n");
         }
         sb.append("          </softkey>\n");
@@ -568,19 +596,28 @@ public final class StudioXmlExporter {
         }
         if (gm != null && !gm.isEmpty()) {
             String kc = (gm.keycode != null && !gm.keycode.isEmpty())
-                ? (StudioLayoutModel.STANDARD_KEYCODES.containsKey(gm.keycode) ? StudioLayoutModel.STANDARD_KEYCODES.get(gm.keycode) : gm.keycode)
+                ? resolveExplicitKeyCode(gm.keycode)
                 : null;
             String data = null;
             String lbl = (gm.label != null && !gm.label.isEmpty()) ? gm.label : null;
             String intent = (gm.intention != null && !gm.intention.isEmpty())
                 ? StudioTextUtils.normalizeIntentionToken(gm.intention) : null;
-            if (val != null && !val.isEmpty() && !(val.equals(gm.keycode) && val.length() > 1)) {
-                String[] sp = StudioTextUtils.splitDiacriticCharAndLabel(val, gm.label);
-                String[] res = StudioTextUtils.resolveCharAction(sp[0]);
-                data = sp[0];
-                if (kc == null) kc = res[0];
-                if (intent == null && ("ALPHABET".equalsIgnoreCase(kc) || "PLAIN_TEXT".equalsIgnoreCase(kc))) intent = res[1];
-                if (lbl == null) lbl = sp[1] != null ? sp[1] : sp[0];
+            if (val != null && !val.isEmpty()) {
+                String trimmedVal = val.trim();
+                boolean isNumericKcEqual = gm.keycode != null
+                    && trimmedVal.equals(gm.keycode.trim())
+                    && trimmedVal.matches("-?\\d+");
+                if (!isNumericKcEqual && !(val.equals(gm.keycode) && val.length() > 1)) {
+                    String[] sp = StudioTextUtils.splitDiacriticCharAndLabel(val, gm.label);
+                    String[] res = StudioTextUtils.resolveCharAction(sp[0]);
+                    data = sp[0];
+                    if (kc == null) kc = res[0];
+                    if (intent == null) {
+                        if ("PLAIN_TEXT".equalsIgnoreCase(kc)) intent = "COMMIT";
+                        else if ("ALPHABET".equalsIgnoreCase(kc)) intent = res[1];
+                    }
+                    if (lbl == null) lbl = sp[1] != null ? sp[1] : sp[0];
+                }
             }
             if (kc == null) kc = "PLAIN_TEXT";
             appendActionTag(sb, actionType, kc, data, intent, lbl, popLay, false, false);
@@ -590,7 +627,7 @@ public final class StudioXmlExporter {
         if (StudioLayoutModel.GESTURE_ALIASES.containsKey(val)) {
             String[] ga = StudioLayoutModel.GESTURE_ALIASES.get(val);
             appendActionTag(sb, actionType, ga[0], ga[1], null, null, popLay, "true".equals(ga[2]), false);
-        } else if (StudioLayoutModel.STANDARD_KEYCODES.containsKey(val)) {
+        } else if (!val.trim().matches("-?\\d+") && StudioLayoutModel.STANDARD_KEYCODES.containsKey(val)) {
             appendActionTag(sb, actionType, StudioLayoutModel.STANDARD_KEYCODES.get(val), null, null, null, popLay, false, false);
         } else {
             String[] sp = StudioTextUtils.splitDiacriticCharAndLabel(val, null);
@@ -672,7 +709,11 @@ public final class StudioXmlExporter {
 
     public static String buildMethodSnippet(LayoutSpec spec, String variant, String subtypeLocale) {
         String disp = spec.displayName != null && !spec.displayName.isEmpty() ? spec.displayName : variant;
-        return "<!-- Subtype for " + esc(disp) + " -->\n"
+        String commentDisp = esc(disp);
+        while (commentDisp.contains("--")) {
+            commentDisp = commentDisp.replace("--", "- -");
+        }
+        return "<!-- Subtype for " + commentDisp + " -->\n"
             + "<subtype\n"
             + "    android:label=\"" + escAapt(disp) + "\"\n"
             + "    android:imeSubtypeLocale=\"" + esc(subtypeLocale) + "\"\n"
@@ -693,6 +734,7 @@ public final class StudioXmlExporter {
                 JSONObject ro = new JSONObject();
                 if (!cr.whenMode.isEmpty()) ro.put("when_mode", cr.whenMode);
                 if (!cr.suffix.isEmpty()) ro.put("suffix", cr.suffix);
+                if (!cr.suffixRegex.isEmpty()) ro.put("suffix_regex", cr.suffixRegex);
                 ro.put("priority", cr.priority);
                 if (cr.autoCase) ro.put("auto_case", true);
                 JSONArray kArr = new JSONArray();
@@ -708,6 +750,7 @@ public final class StudioXmlExporter {
                     if (ov.popupLabels != null) ko.put("popup_labels", arrFrom(ov.popupLabels));
                     if (ov.shiftPopups != null) ko.put("shift_popups", arrFrom(ov.shiftPopups));
                     if (ov.shiftPopupLabels != null) ko.put("shift_popup_labels", arrFrom(ov.shiftPopupLabels));
+                    if (ov.replacePrefix) ko.put("replace_prefix", true);
                     kArr.put(ko);
                 }
                 ro.put("keys", kArr);
@@ -727,17 +770,39 @@ public final class StudioXmlExporter {
     }
 
     private static void collectAllPopups(LayoutSpec spec, ExtractedRules extracted, List<String> out) {
-        for (List<KeySpec> row : spec.rows) {
-            for (KeySpec k : row) {
-                if (k.popup != null) out.addAll(k.popup);
-                if (k.shiftPopup != null) out.addAll(k.shiftPopup);
-                if (k.capsPopup != null) out.addAll(k.capsPopup);
+        collectRowsPopups(spec.rows, out);
+        if (spec.altPages != null) {
+            for (List<List<KeySpec>> pRows : spec.altPages.values()) {
+                collectRowsPopups(pRows, out);
             }
         }
         for (CompiledRule cr : extracted.rules) {
             for (RuleKeyOverride ov : cr.keys) {
                 if (ov.popups != null) for (String s : ov.popups) out.add(s);
+                if (ov.popupLabels != null) for (String s : ov.popupLabels) out.add(s);
                 if (ov.shiftPopups != null) for (String s : ov.shiftPopups) out.add(s);
+                if (ov.shiftPopupLabels != null) for (String s : ov.shiftPopupLabels) out.add(s);
+            }
+        }
+    }
+
+    private static void collectRowsPopups(List<List<KeySpec>> rows, List<String> out) {
+        if (rows == null) return;
+        for (List<KeySpec> row : rows) {
+            for (KeySpec k : row) {
+                if (k.popup != null) out.addAll(k.popup);
+                if (k.popupLabels != null) out.addAll(k.popupLabels);
+                if (k.shiftPopup != null) out.addAll(k.shiftPopup);
+                if (k.shiftPopupLabels != null) out.addAll(k.shiftPopupLabels);
+                if (k.capsPopup != null) out.addAll(k.capsPopup);
+                if (k.capsPopupLabels != null) out.addAll(k.capsPopupLabels);
+                if (k.states != null) {
+                    for (StateLayerSpec st : k.states.values()) {
+                        if (st == null) continue;
+                        if (st.popup != null) out.addAll(st.popup);
+                        if (st.popupLabels != null) out.addAll(st.popupLabels);
+                    }
+                }
             }
         }
     }
@@ -745,6 +810,7 @@ public final class StudioXmlExporter {
     private static String effectiveTrigger(KeySpec k) {
         if (k.modeToggle != null && !k.modeToggle.isEmpty()) return "@gl_mode:" + k.modeToggle;
         if (k.dynamicTrigger != null && !k.dynamicTrigger.isEmpty()) return k.dynamicTrigger;
+        if (k.studioAction != null && !k.studioAction.isEmpty()) return k.studioAction;
         return null;
     }
 
@@ -768,12 +834,63 @@ public final class StudioXmlExporter {
         return v.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_");
     }
 
+    private static final java.util.regex.Pattern IF_ATTR_PATTERN =
+        java.util.regex.Pattern.compile("([A-Za-z_][A-Za-z0-9_:-]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|(\\S+))");
+
+    private static void appendIfAttributes(StringBuilder sb, String ifExpr) {
+        if (ifExpr == null || ifExpr.trim().isEmpty()) return;
+        java.util.regex.Matcher m = IF_ATTR_PATTERN.matcher(ifExpr);
+        int matched = 0;
+        while (m.find()) {
+            String k = m.group(1);
+            String v = m.group(2) != null ? m.group(2) : (m.group(3) != null ? m.group(3) : m.group(4));
+            sb.append(' ').append(esc(k)).append("=\"").append(esc(v)).append("\"");
+            matched++;
+        }
+        if (matched == 0) {
+            sb.append(' ').append(esc(ifExpr.trim()));
+        }
+    }
+
+    private static String resolveExplicitKeyCode(String explicitKc) {
+        String t = explicitKc.trim();
+        if (t.matches("-?\\d+")) {
+            return t;
+        }
+        return StudioLayoutModel.STANDARD_KEYCODES.containsKey(explicitKc)
+            ? StudioLayoutModel.STANDARD_KEYCODES.get(explicitKc) : explicitKc;
+    }
+
     private static String normalizeBcp47(String tag) {
         String s = tag.trim().replace("_", "-");
         if ("en-UK".equalsIgnoreCase(s)) return "en-GB";
         String[] parts = s.split("-");
-        if (parts.length == 2) return parts[0].toLowerCase(Locale.ROOT) + "-" + parts[1].toUpperCase(Locale.ROOT);
-        return parts[0].toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder();
+        boolean afterSingleton = false;
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i];
+            if (p.isEmpty()) continue;
+            if (sb.length() > 0) sb.append('-');
+            if (i == 0) {
+                sb.append(p.toLowerCase(Locale.ROOT));
+            } else if (afterSingleton) {
+                sb.append(p.toLowerCase(Locale.ROOT));
+                if (p.length() == 1) afterSingleton = true;
+            } else if (p.length() == 1) {
+                sb.append(p.toLowerCase(Locale.ROOT));
+                afterSingleton = true;
+            } else if (p.length() == 4 && p.matches("[A-Za-z]{4}")) {
+                sb.append(Character.toUpperCase(p.charAt(0)))
+                  .append(p.substring(1).toLowerCase(Locale.ROOT));
+            } else if (p.length() == 2 && p.matches("[A-Za-z]{2}")) {
+                sb.append(p.toUpperCase(Locale.ROOT));
+            } else if (p.length() == 3 && p.matches("[0-9]{3}")) {
+                sb.append(p);
+            } else {
+                sb.append(p.toLowerCase(Locale.ROOT));
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "en-US";
     }
 
     private static String join(String sep, List<String> items) {
@@ -805,7 +922,10 @@ public final class StudioXmlExporter {
         return s.replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
-            .replace("\"", "&quot;");
+            .replace("\"", "&quot;")
+            .replace("\n", "&#10;")
+            .replace("\r", "&#13;")
+            .replace("\t", "&#9;");
     }
 
     private static String escAapt(String s) {

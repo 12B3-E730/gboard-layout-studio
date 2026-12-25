@@ -96,6 +96,7 @@
     iput-object p3, v0, Laepz;->d:Lcom/google/android/libraries/inputmethod/metadata/KeyMappingDef;
     iget-wide v1, p0, Lcom/google/android/libraries/inputmethod/keyboard/impl/Keyboard;->F:J
     iput-wide v1, v0, Laepz;->f:J
+    const-wide/16 v1, 0x0
     invoke-virtual {v0, v1, v2}, Laepz;->f(J)V
     invoke-virtual {v0, v1, v2}, Laepz;->e(J)V
     return-void

@@ -154,19 +154,8 @@ public final class StudioTextUtils {
         } else if (rawIntent != null) {
             String text = rawIntent.toString().trim();
             if (!text.isEmpty()) {
-                Set<Character> seps = new LinkedHashSet<>();
-                seps.add(',');
-                seps.add('|');
-                if (splitter != null) {
-                    for (int i = 0; i < splitter.length(); i++) {
-                        char c = splitter.charAt(i);
-                        if (c != '\\') seps.add(c);
-                    }
-                }
-                StringBuilder regex = new StringBuilder("[");
-                for (Character c : seps) regex.append(Pattern.quote(String.valueOf(c)));
-                regex.append("]");
-                String[] parts = text.split(regex.toString());
+                String activeSep = (splitter != null && !splitter.isEmpty()) ? splitter : ",";
+                String[] parts = text.split(Pattern.quote(activeSep), -1);
                 for (String p : parts) rawItems.add(p);
             }
         }
@@ -188,6 +177,7 @@ public final class StudioTextUtils {
     }
 
     public static String pickSplitter(List<String> allPopupTokens) {
+        if (allPopupTokens == null) return SPLITTERS[0];
         for (String cand : SPLITTERS) {
             boolean clash = false;
             for (String tok : allPopupTokens) {
@@ -198,6 +188,17 @@ public final class StudioTextUtils {
             }
             if (!clash) return cand;
         }
-        return "\u00a7";
+        for (char c = '\uE000'; c <= '\uE0FF'; c++) {
+            String cand = String.valueOf(c);
+            boolean clash = false;
+            for (String tok : allPopupTokens) {
+                if (tok != null && tok.contains(cand)) {
+                    clash = true;
+                    break;
+                }
+            }
+            if (!clash) return cand;
+        }
+        return "\uF8FF";
     }
 }

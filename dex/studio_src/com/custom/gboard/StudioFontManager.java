@@ -67,7 +67,7 @@ public final class StudioFontManager {
     private static final WeakHashMap<TextView, Typeface> sModifiedTextViews = new WeakHashMap<>();
     private static final WeakHashMap<TextView, float[]> sTextSizeState = new WeakHashMap<>();
     private static final WeakHashMap<View, KeyboardFontPolicy> sKeyboardPolicies = new WeakHashMap<>();
-    private static final WeakHashMap<ViewGroup, ViewGroup.OnHierarchyChangeListener> sHierarchyWatchers = new WeakHashMap<>();
+    private static final WeakHashMap<ViewGroup, ChainedHierarchyListener> sHierarchyWatchers = new WeakHashMap<>();
 
     private StudioFontManager() {}
 
@@ -167,7 +167,7 @@ public final class StudioFontManager {
         }
     }
 
-    public static FontEntry importFontFromUri(Context ctx, Uri uri) throws IOException {
+    public static synchronized FontEntry importFontFromUri(Context ctx, Uri uri) throws IOException {
         if (ctx == null || uri == null) {
             throw new IllegalArgumentException("No font file URI selected.");
         }
@@ -252,17 +252,28 @@ public final class StudioFontManager {
                 dest = new File(dir, stem + "_" + suffix + ext);
                 suffix++;
             }
-            if (!tmp.renameTo(dest)) {
-                copyFile(tmp, dest);
-                tmp.delete();
+            boolean destCreated = false;
+            try {
+                if (!tmp.renameTo(dest)) {
+                    destCreated = true;
+                    copyFile(tmp, dest);
+                    tmp.delete();
+                } else {
+                    destCreated = true;
+                }
+                Typeface loaded = Typeface.createFromFile(dest);
+                if (loaded == null) loaded = testTf;
+                synchronized (sTypefaceCache) {
+                    String cacheKey = dest.getAbsolutePath() + "#" + dest.length() + "#" + dest.lastModified();
+                    sTypefaceCache.put(cacheKey, loaded);
+                }
+                return new FontEntry(dest.getName(), friendlyNameFromFile(dest.getName()), dest.length(), false, loaded);
+            } catch (IOException | RuntimeException e) {
+                if (destCreated && dest.exists()) {
+                    dest.delete();
+                }
+                throw e;
             }
-            Typeface loaded = Typeface.createFromFile(dest);
-            if (loaded == null) loaded = testTf;
-            synchronized (sTypefaceCache) {
-                String cacheKey = dest.getAbsolutePath() + "#" + dest.length() + "#" + dest.lastModified();
-                sTypefaceCache.put(cacheKey, loaded);
-            }
-            return new FontEntry(dest.getName(), friendlyNameFromFile(dest.getName()), dest.length(), false, loaded);
         } catch (IOException | RuntimeException e) {
             tmp.delete();
             throw e;
@@ -320,8 +331,12 @@ public final class StudioFontManager {
         synchronized (sModifiedTextViews) {
             if (customTf != null) {
                 Typeface curTf = tv.getTypeface();
+                if (!sModifiedTextViews.containsKey(tv)) {
+                    sModifiedTextViews.put(tv, curTf);
+                }
+                Typeface origTf = sModifiedTextViews.get(tv);
                 Typeface targetTf = customTf;
-                if (preserveBoldStyle && curTf != null && curTf.isBold() && !customTf.isBold()) {
+                if (preserveBoldStyle && origTf != null && origTf.isBold() && !customTf.isBold()) {
                     try {
                         targetTf = Typeface.create(customTf, Typeface.BOLD);
                     } catch (Throwable ignored) {
@@ -331,12 +346,11 @@ public final class StudioFontManager {
                 if (curTf != targetTf) {
                     tv.setTypeface(targetTf);
                 }
-                sModifiedTextViews.put(tv, targetTf);
             } else if (sModifiedTextViews.containsKey(tv)) {
-                sModifiedTextViews.remove(tv);
-                Typeface curTf = tv.getTypeface();
-                boolean wantBold = preserveBoldStyle && curTf != null && curTf.isBold();
-                tv.setTypeface(wantBold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                Typeface origTf = sModifiedTextViews.remove(tv);
+                if (tv.getTypeface() != origTf) {
+                    tv.setTypeface(origTf);
+                }
             }
         }
 
@@ -407,6 +421,8 @@ public final class StudioFontManager {
                 boolean hasPolicy = policy.typeface != null || Math.abs(policy.scale - 1.0f) > 0.005f;
                 if (hasPolicy) {
                     attachWatcherIfNeeded(vg, policy, skipTag);
+                } else {
+                    updateWatcherIfPresent(vg, policy, skipTag);
                 }
             }
             for (int i = 0; i < vg.getChildCount(); i++) {
@@ -415,16 +431,86 @@ public final class StudioFontManager {
         }
     }
 
+    private static final class ChainedHierarchyListener implements ViewGroup.OnHierarchyChangeListener {
+        final ViewGroup.OnHierarchyChangeListener delegate;
+        volatile KeyboardFontPolicy policy;
+        volatile Object skipTag;
+        boolean dispatching;
+
+        ChainedHierarchyListener(ViewGroup.OnHierarchyChangeListener delegate, KeyboardFontPolicy policy, Object skipTag) {
+            this.delegate = delegate;
+            this.policy = policy;
+            this.skipTag = skipTag;
+        }
+
+        @Override public void onChildViewAdded(View parent, View child) {
+            if (dispatching) return;
+            dispatching = true;
+            try {
+                if (delegate != null) {
+                    delegate.onChildViewAdded(parent, child);
+                }
+                KeyboardFontPolicy p = policy;
+                if (p != null && (p.typeface != null || Math.abs(p.scale - 1.0f) > 0.005f)) {
+                    applySubtree(child, p, skipTag);
+                }
+            } finally {
+                dispatching = false;
+            }
+        }
+
+        @Override public void onChildViewRemoved(View parent, View child) {
+            if (dispatching) return;
+            dispatching = true;
+            try {
+                if (delegate != null) {
+                    delegate.onChildViewRemoved(parent, child);
+                }
+            } finally {
+                dispatching = false;
+            }
+        }
+    }
+
+    private static ViewGroup.OnHierarchyChangeListener getPriorHierarchyListener(ViewGroup vg) {
+        try {
+            java.lang.reflect.Field f = ViewGroup.class.getDeclaredField("mOnHierarchyChangeListener");
+            f.setAccessible(true);
+            Object val = f.get(vg);
+            if (val instanceof ViewGroup.OnHierarchyChangeListener) {
+                return (ViewGroup.OnHierarchyChangeListener) val;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static void updateWatcherIfPresent(ViewGroup vg, KeyboardFontPolicy policy, Object skipTag) {
+        synchronized (sHierarchyWatchers) {
+            ChainedHierarchyListener existing = sHierarchyWatchers.get(vg);
+            if (existing != null) {
+                existing.policy = policy;
+                existing.skipTag = skipTag;
+            }
+        }
+    }
+
     private static void attachWatcherIfNeeded(ViewGroup vg, final KeyboardFontPolicy policy, final Object skipTag) {
         synchronized (sHierarchyWatchers) {
-            if (sHierarchyWatchers.containsKey(vg)) return;
-            ViewGroup.OnHierarchyChangeListener listener = new ViewGroup.OnHierarchyChangeListener() {
-                @Override public void onChildViewAdded(View parent, View child) {
-                    if (policy.typeface == null && Math.abs(policy.scale - 1.0f) <= 0.005f) return;
-                    applySubtree(child, policy, skipTag);
-                }
-                @Override public void onChildViewRemoved(View parent, View child) {}
-            };
+            ViewGroup.OnHierarchyChangeListener current = getPriorHierarchyListener(vg);
+            if (current instanceof ChainedHierarchyListener) {
+                ChainedHierarchyListener chained = (ChainedHierarchyListener) current;
+                chained.policy = policy;
+                chained.skipTag = skipTag;
+                sHierarchyWatchers.put(vg, chained);
+                return;
+            }
+            ChainedHierarchyListener existing = sHierarchyWatchers.get(vg);
+            if (existing != null && current == null) {
+                existing.policy = policy;
+                existing.skipTag = skipTag;
+                return;
+            }
+            ChainedHierarchyListener listener = new ChainedHierarchyListener(current, policy, skipTag);
             sHierarchyWatchers.put(vg, listener);
             vg.setOnHierarchyChangeListener(listener);
         }

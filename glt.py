@@ -12,6 +12,7 @@ import os
 import re
 import io
 import sys
+import copy
 import html
 import json
 import mmap
@@ -2005,10 +2006,15 @@ class GboardLayoutCompiler:
         # 3. Responsive Condition Overrides (<if ...>)
         for cond in self.conditions:
             cond_expr = cond.get("if", "")
-            quoted_cond = re.sub(r'(\b\w+)=(?!")([^\s">]+)', r'\1="\2"', cond_expr)
+            quoted_cond = re.sub(
+                r'(\b\w+)=("([^"]*)"|([^\s">]+))',
+                lambda m: f'{m.group(1)}="{self._escape_xml(m.group(3) if m.group(3) is not None else m.group(4))}"',
+                cond_expr,
+            )
             scaling = cond.get("scaling", 1.0)
             lines.append(f'    <if {quoted_cond}>')
-            lines.append(f'      <!-- Overrides for {quoted_cond} (scaling: {scaling}) -->')
+            safe_comment = self._escape_xml(cond_expr).replace("--", "- -")
+            lines.append(f'      <!-- Overrides for {safe_comment} (scaling: {self._escape_xml(scaling)}) -->')
             if "rows" in cond:
                 lines.append('      <view type="body">')
                 lines.append('        <key_mapping>')
@@ -2799,7 +2805,7 @@ class ApkResourceReader:
         self.dir_styles: Dict[str, Tuple[Optional[str], Dict[str, str]]] = {}
         self.dir_ids: Set[str] = set()
         self._learned_attr_names: Dict[int, str] = dict(ANDROID_FRAMEWORK_ATTRS)
-        self._xml_cache: Dict[str, Tuple[ET.Element, Set[Tuple[int, str]]]] = {}
+        self._xml_cache: Dict[str, Tuple[ET.Element, Set[Tuple[int, str]], bool]] = {}
         self._xml_list_cache: Dict[str, List[str]] = {}
         self._xml_index_built: bool = False
         self._ime_xml_candidates: List[str] = []
@@ -3069,7 +3075,10 @@ class ApkResourceReader:
                             raw_pairs = struct.unpack_from(f"<{avail * 2}H", arsc, pos)
                             for k in range(0, len(raw_pairs), 2):
                                 eidx = raw_pairs[k]
-                                rel = raw_pairs[k + 1] * 4
+                                o16 = raw_pairs[k + 1]
+                                if o16 == 0xFFFF:
+                                    continue
+                                rel = o16 * 4
                                 rid = rid_prefix | eidx
                                 prev_score = best_scores.get(rid)
                                 if prev_score is not None and (not need_val or score >= prev_score):
@@ -3077,7 +3086,9 @@ class ApkResourceReader:
                                 ep = base_ep + rel
                                 if ep + 8 > chunk_end:
                                     continue
-                                esz, eflags, kidx = unpack_hhi(arsc, ep)
+                                w0, eflags, w2 = unpack_hhi(arsc, ep)
+                                is_compact = bool(eflags & 0x0008)
+                                kidx = w0 if is_compact else w2
                                 if prev_score is None:
                                     kmeta = key_meta_cache.get(kidx)
                                     if kmeta is None:
@@ -3095,9 +3106,18 @@ class ApkResourceReader:
                                         name_to_rid[(type_name, key_name)] = rid
                                 best_scores[rid] = score
                                 if need_val:
-                                    if (eflags & 0x0001) == 0:
-                                        if ep + esz + 8 <= chunk_end:
-                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + esz)
+                                    if is_compact:
+                                        dt = (eflags >> 8) & 0xFF
+                                        if dt == 0x03 and 0 <= w2 < g_str_cnt:
+                                            if is_str_type:
+                                                rid_to_string[rid] = global_strings[w2]
+                                            else:
+                                                sval = global_strings[w2]
+                                                if sval.startswith("res/") and sval in zip_names:
+                                                    pending_res_paths[rid] = sval
+                                    elif (eflags & 0x0001) == 0:
+                                        if ep + w0 + 8 <= chunk_end:
+                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + w0)
                                             if dt == 0x03 and 0 <= data < g_str_cnt:
                                                 if is_str_type:
                                                     rid_to_string[rid] = global_strings[data]
@@ -3108,7 +3128,7 @@ class ApkResourceReader:
                                     elif is_style_type and ep + 16 <= chunk_end:
                                         parent_rid, item_cnt = unpack_style_hdr(arsc, ep + 8)
                                         items: List[Tuple[int, int, int, str]] = []
-                                        ipos = ep + esz
+                                        ipos = ep + w0
                                         for _ in range(item_cnt):
                                             if ipos + 12 > chunk_end:
                                                 break
@@ -3134,7 +3154,9 @@ class ApkResourceReader:
                                 ep = base_ep + (o16 << 2)
                                 if ep + 8 > chunk_end:
                                     continue
-                                esz, eflags, kidx = unpack_hhi(arsc, ep)
+                                w0, eflags, w2 = unpack_hhi(arsc, ep)
+                                is_compact = bool(eflags & 0x0008)
+                                kidx = w0 if is_compact else w2
                                 if prev_score is None:
                                     kmeta = key_meta_cache.get(kidx)
                                     if kmeta is None:
@@ -3152,9 +3174,18 @@ class ApkResourceReader:
                                         name_to_rid[(type_name, key_name)] = rid
                                 best_scores[rid] = score
                                 if need_val:
-                                    if (eflags & 0x0001) == 0:
-                                        if ep + esz + 8 <= chunk_end:
-                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + esz)
+                                    if is_compact:
+                                        dt = (eflags >> 8) & 0xFF
+                                        if dt == 0x03 and 0 <= w2 < g_str_cnt:
+                                            if is_str_type:
+                                                rid_to_string[rid] = global_strings[w2]
+                                            else:
+                                                sval = global_strings[w2]
+                                                if sval.startswith("res/") and sval in zip_names:
+                                                    pending_res_paths[rid] = sval
+                                    elif (eflags & 0x0001) == 0:
+                                        if ep + w0 + 8 <= chunk_end:
+                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + w0)
                                             if dt == 0x03 and 0 <= data < g_str_cnt:
                                                 if is_str_type:
                                                     rid_to_string[rid] = global_strings[data]
@@ -3165,7 +3196,7 @@ class ApkResourceReader:
                                     elif is_style_type and ep + 16 <= chunk_end:
                                         parent_rid, item_cnt = unpack_style_hdr(arsc, ep + 8)
                                         items = []
-                                        ipos = ep + esz
+                                        ipos = ep + w0
                                         for _ in range(item_cnt):
                                             if ipos + 12 > chunk_end:
                                                 break
@@ -3191,7 +3222,9 @@ class ApkResourceReader:
                                 ep = base_ep + rel
                                 if ep + 8 > chunk_end:
                                     continue
-                                esz, eflags, kidx = unpack_hhi(arsc, ep)
+                                w0, eflags, w2 = unpack_hhi(arsc, ep)
+                                is_compact = bool(eflags & 0x0008)
+                                kidx = w0 if is_compact else w2
                                 if prev_score is None:
                                     kmeta = key_meta_cache.get(kidx)
                                     if kmeta is None:
@@ -3209,9 +3242,18 @@ class ApkResourceReader:
                                         name_to_rid[(type_name, key_name)] = rid
                                 best_scores[rid] = score
                                 if need_val:
-                                    if (eflags & 0x0001) == 0:
-                                        if ep + esz + 8 <= chunk_end:
-                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + esz)
+                                    if is_compact:
+                                        dt = (eflags >> 8) & 0xFF
+                                        if dt == 0x03 and 0 <= w2 < g_str_cnt:
+                                            if is_str_type:
+                                                rid_to_string[rid] = global_strings[w2]
+                                            else:
+                                                sval = global_strings[w2]
+                                                if sval.startswith("res/") and sval in zip_names:
+                                                    pending_res_paths[rid] = sval
+                                    elif (eflags & 0x0001) == 0:
+                                        if ep + w0 + 8 <= chunk_end:
+                                            _vsz, _r0, dt, data = unpack_val(arsc, ep + w0)
                                             if dt == 0x03 and 0 <= data < g_str_cnt:
                                                 if is_str_type:
                                                     rid_to_string[rid] = global_strings[data]
@@ -3222,7 +3264,7 @@ class ApkResourceReader:
                                     elif is_style_type and ep + 16 <= chunk_end:
                                         parent_rid, item_cnt = unpack_style_hdr(arsc, ep + 8)
                                         items = []
-                                        ipos = ep + esz
+                                        ipos = ep + w0
                                         for _ in range(item_cnt):
                                             if ipos + 12 > chunk_end:
                                                 break
@@ -3749,6 +3791,7 @@ class ApkResourceReader:
                 return None
             raw = self._read_zip_bytes(resolved)
             root, flagged = self._decode_axml_bytes(raw)
+            is_binary = True
         else:
             if not os.path.isfile(resolved):
                 return None
@@ -3756,10 +3799,12 @@ class ApkResourceReader:
                 raw = f.read()
             if len(raw) >= 4 and _UNPACK_H(raw, 0)[0] == 0x0003:
                 root, flagged = self._decode_axml_bytes(raw)
+                is_binary = True
             else:
                 root = ET.fromstring(raw.decode("utf-8", errors="replace"))
                 flagged = set()
-        self._xml_cache[resolved] = (root, flagged)
+                is_binary = False
+        self._xml_cache[resolved] = (root, flagged, is_binary)
         return root
 
     def serialize_xml(self, target_or_ref: str) -> Optional[str]:
@@ -3768,12 +3813,12 @@ class ApkResourceReader:
         elem = self.parse_xml(resolved)
         if elem is None:
             return None
-        _, flagged = self._xml_cache[resolved]
+        _, flagged, is_binary = self._xml_cache[resolved]
         # Note: in dir mode with existing text XML, return exact serialized form
-        if self.mode == "dir" and flagged == set():
+        if self.mode == "dir" and not is_binary:
             with open(resolved, "r", encoding="utf-8", errors="replace") as f:
                 return f.read()
-        return _serialize_xml_tree(elem, flagged if self.mode == "zip" else None)
+        return _serialize_xml_tree(elem, flagged if is_binary else None)
 
     def export_referenced_values_xmls(self, ref_tokens: Set[str], values_dir: str) -> None:
         """Writes self-contained strings.xml, ids.xml, and styles.xml for extracted layouts."""
@@ -5845,6 +5890,7 @@ class GboardLayoutExtractor:
         referenced_tokens: Set[str] = set()
         manifest_layouts: List[Dict[str, Any]] = []
         matched_subtypes: List[ET.Element] = []
+        shared_ime_elems: Dict[str, List[ET.Element]] = {}
 
         # Collect matching method.xml subtypes if available
         method_tgt = self.reader.resolve_xml_ref_to_target("@xml/method", "xml")
@@ -5885,11 +5931,11 @@ class GboardLayoutExtractor:
                         # If shared <imes> container, write pruned <framework><imes><ime>...</ime></imes></framework>
                         all_imes = [e for e in ime_root.iter() if isinstance(e.tag, str) and _strip_ns(e.tag) == "ime"]
                         if len(all_imes) > 1 and rec["ime_index"] < len(all_imes):
-                            pruned_root = ET.Element("framework")
-                            pruned_imes = ET.SubElement(pruned_root, "imes")
-                            pruned_imes.append(all_imes[rec["ime_index"]])
-                            written_files[ime_rel] = _serialize_xml_tree(pruned_root)
-                        elif ime_rel not in written_files:
+                            bucket = shared_ime_elems.setdefault(ime_rel, [])
+                            ime_el = all_imes[rec["ime_index"]]
+                            if ime_el not in bucket:
+                                bucket.append(ime_el)
+                        elif ime_rel not in written_files and ime_rel not in shared_ime_elems:
                             written_files[ime_rel] = self.reader.serialize_xml(ime_tgt) or ""
 
             if rec.get("keyboard_group_xml") and rec["keyboard_group_xml"] != rec.get("ime_xml"):
@@ -5942,6 +5988,13 @@ class GboardLayoutExtractor:
                     reg_rel = self.reader.canonical_relpath_for_target(reg_tgt)
                     if reg_rel not in written_files:
                         written_files[reg_rel] = self.reader.serialize_xml(reg_tgt) or ""
+
+        for ime_rel, ime_elems in shared_ime_elems.items():
+            pruned_root = ET.Element("framework")
+            pruned_imes = ET.SubElement(pruned_root, "imes")
+            for ime_el in ime_elems:
+                pruned_imes.append(ime_el)
+            written_files[ime_rel] = _serialize_xml_tree(pruned_root)
 
         if matched_subtypes:
             im_root = ET.Element("input-method", {f"{{{ANDROID_NS}}}settingsActivity": "com.google.android.apps.inputmethod.libs.preference.SettingsActivity"})
@@ -6717,7 +6770,10 @@ class GboardLayoutDecompiler:
                         pass
             return default
 
-        def resolve_includes(node: ET.Element, stack: Tuple[str, ...] = ()) -> List[ET.Element]:
+        init_layout_tgt = (reader.resolve_xml_ref_to_target(layout_ref, "layout") or layout_ref) if (reader and layout_ref) else ""
+        init_stack: Tuple[str, ...] = (init_layout_tgt,) if init_layout_tgt else ()
+
+        def resolve_includes(node: ET.Element, stack: Tuple[str, ...] = ()) -> List[Tuple[ET.Element, Tuple[str, ...]]]:
             tag = _strip_ns(node.tag)
             if tag == "include":
                 lref = _get_elem_attr(node, "layout")
@@ -6726,19 +6782,21 @@ class GboardLayoutDecompiler:
                     if tgt not in stack:
                         sub = reader.parse_xml(tgt)
                         if sub is not None:
+                            next_stack = stack + (tgt,)
                             if _strip_ns(sub.tag) == "merge":
-                                out: List[ET.Element] = []
+                                out: List[Tuple[ET.Element, Tuple[str, ...]]] = []
                                 for ch in sub:
                                     if isinstance(ch.tag, str):
-                                        out.extend(resolve_includes(ch, stack + (tgt,)))
+                                        out.extend(resolve_includes(ch, next_stack))
                                 return out
                             # Carry id override if specified on <include>
                             inc_id = _get_elem_attr(node, "id", ANDROID_NS)
                             if inc_id and not _get_elem_attr(sub, "id", ANDROID_NS):
+                                sub = copy.deepcopy(sub)
                                 sub.set(f"{{{ANDROID_NS}}}id", inc_id)
-                            return resolve_includes(sub, stack + (tgt,))
+                            return resolve_includes(sub, next_stack)
                 return []
-            return [node]
+            return [(node, stack)]
 
         extracted_rows: List[List[Tuple[str, float]]] = []
 
@@ -6770,13 +6828,13 @@ class GboardLayoutDecompiler:
             return o
 
         def collect_horizontal_items(
-            nodes: List[ET.Element],
+            nodes: List[Tuple[ET.Element, Tuple[str, ...]]],
             is_expanded_row: bool,
             out_rows: List[List[Tuple[str, float]]],
         ) -> Tuple[List[Tuple[str, float]], float]:
             kept_items: List[Tuple[str, float]] = []
             omitted_w = 0.0
-            for ch in nodes:
+            for ch, ch_stack in nodes:
                 ctag = _strip_ns(ch.tag)
                 vis = get_vis(ch)
                 w = get_weight(ch, 1.0)
@@ -6796,12 +6854,12 @@ class GboardLayoutDecompiler:
                     continue
                 # Flatten inline non-SoftKeyView horizontal sub-containers (e.g., symbol bottom row inner LinearLayout)
                 if get_orient(ch) == "vertical":
-                    walk_containers(ch, out_rows)
+                    walk_containers(ch, out_rows, ch_stack)
                 else:
-                    sub_children: List[ET.Element] = []
+                    sub_children: List[Tuple[ET.Element, Tuple[str, ...]]] = []
                     for sc in ch:
                         if isinstance(sc.tag, str):
-                            sub_children.extend(resolve_includes(sc))
+                            sub_children.extend(resolve_includes(sc, ch_stack))
                     sub_kept, sub_omit = collect_horizontal_items(sub_children, False, out_rows)
                     kept_items.extend(sub_kept)
                     omitted_w += sub_omit
@@ -6812,44 +6870,48 @@ class GboardLayoutDecompiler:
             w = get_weight(ch, 1.0)
             return w if w > 0 else 1.0
 
-        def walk_containers(container: ET.Element, target_rows: Optional[List[List[Tuple[str, float]]]] = None) -> None:
+        def walk_containers(
+            container: ET.Element,
+            target_rows: Optional[List[List[Tuple[str, float]]]] = None,
+            stack: Tuple[str, ...] = (),
+        ) -> None:
             if get_vis(container) == "gone":
                 return
             out_rows = extracted_rows if target_rows is None else target_rows
-            children: List[ET.Element] = []
+            children: List[Tuple[ET.Element, Tuple[str, ...]]] = []
             for ch in container:
                 if isinstance(ch.tag, str):
-                    children.extend(resolve_includes(ch))
+                    children.extend(resolve_includes(ch, stack))
 
-            has_softkey_view = any(_strip_ns(c.tag).endswith("SoftKeyView") for c in children)
+            has_softkey_view = any(_strip_ns(c.tag).endswith("SoftKeyView") for c, _ in children)
             orient = get_orient(container)
             is_expanded_row = "ExpandedChild" in _strip_ns(container.tag)
 
             if orient == "vertical":
-                for ch in children:
+                for ch, ch_stack in children:
                     if get_vis(ch) == "gone":
                         continue
                     ctag = _strip_ns(ch.tag)
                     if ctag.endswith("SoftKeyView"):
-                        kept, _ = collect_horizontal_items([ch], False, out_rows)
+                        kept, _ = collect_horizontal_items([(ch, ch_stack)], False, out_rows)
                         if kept:
                             out_rows.append(kept)
                     elif ctag == "Space":
                         continue
                     else:
-                        walk_containers(ch, out_rows)
+                        walk_containers(ch, out_rows, ch_stack)
                 return
 
             if has_softkey_view or orient == "horizontal" or is_expanded_row:
                 if orient == "horizontal" and not has_softkey_view and not is_expanded_row and len(children) >= 2:
                     col_entries: List[Tuple[float, List[Tuple[float, List[Tuple[str, float]]]]]] = []
                     multi_row_cols = 0
-                    for ch in children:
+                    for ch, ch_stack in children:
                         if get_vis(ch) == "gone":
                             continue
                         # Capture direct vertical slots & sub-rows with vertical weight spans when available
                         c_rows: List[List[Tuple[str, float]]] = []
-                        walk_containers(ch, c_rows)
+                        walk_containers(ch, c_rows, ch_stack)
                         if c_rows:
                             cw = get_weight(ch, 1.0)
                             # Try reading vertical weights of direct vertical children if single FrameLayout->vertical LinearLayout
@@ -6904,10 +6966,10 @@ class GboardLayoutDecompiler:
                     out_rows.append(kept)
                 return
 
-            for ch in children:
-                walk_containers(ch, out_rows)
+            for ch, ch_stack in children:
+                walk_containers(ch, out_rows, ch_stack)
 
-        walk_containers(layout_root)
+        walk_containers(layout_root, stack=init_stack)
 
         # Compute clean weight normalization scale per row (handles mixed-scale layouts like digit numpads)
         normalized_rows: List[List[Tuple[str, float]]] = []
@@ -7204,8 +7266,6 @@ class GboardLayoutDecompiler:
                 want_type = (kb_type_filter or "prime").lower()
                 for entry in manifest.get("layouts", []):
                     entry_var = entry.get("variant", "custom")
-                    if variant_override and entry_var.lower() != variant_override.lower():
-                        continue
                     kbs = entry.get("keyboards", {})
                     types_to_do = (
                         list(kbs.keys())
@@ -7260,7 +7320,7 @@ class GboardLayoutDecompiler:
                 if body_layout_override:
                     if os.path.isfile(body_layout_override):
                         b_elem = ET.parse(body_layout_override).getroot()
-                        reader._xml_cache[os.path.abspath(body_layout_override)] = (b_elem, set())
+                        reader._xml_cache[os.path.abspath(body_layout_override)] = (b_elem, set(), False)
                         resolved["views"].setdefault("body", {})["layout"] = os.path.abspath(body_layout_override)
                     else:
                         resolved["views"].setdefault("body", {})["layout"] = body_layout_override
@@ -7289,11 +7349,11 @@ class GboardLayoutDecompiler:
         # 5. Direct .apk / .apks or decompiled APK directory using selector discovery
         with ApkResourceReader(ap) as reader:
             extractor = GboardLayoutExtractor(reader, self.conditions)
-            sels = layout_selectors or ([variant_override] if variant_override else None)
+            sels = layout_selectors or None
             entries = extractor.select_layouts(
                 selectors=sels,
                 language=language_override,
-                variant=variant_override,
+                variant=None,
             )
             results = []
             want_type = (kb_type_filter or "prime").lower()
@@ -7344,7 +7404,14 @@ class GboardLayoutDecompiler:
 # ==============================================================================
 
 _FW_FRAMEWORK_CACHE: Dict[str, Dict[str, Any]] = {}
-_DEFAULT_FW_PATH = os.path.expanduser("~/.local/share/apktool/framework/1.apk")
+_DEFAULT_FW_CANDIDATES = (
+    os.path.expanduser("~/.local/share/apktool/framework/1.apk"),
+    os.path.expanduser("~/Library/apktool/framework/1.apk"),
+    os.path.join(os.environ.get("LOCALAPPDATA", ""), "apktool", "framework", "1.apk") if os.environ.get("LOCALAPPDATA") else "",
+    os.path.expanduser("~/AppData/Local/apktool/framework/1.apk"),
+    "/system/framework/framework-res.apk",
+)
+_DEFAULT_FW_PATH = next((p for p in _DEFAULT_FW_CANDIDATES if p and os.path.isfile(p)), _DEFAULT_FW_CANDIDATES[0])
 
 _DEX_INSN_WIDTHS: List[int] = [1] * 256
 for _op in range(0x00, 0x3E):
@@ -7434,9 +7501,10 @@ def _load_android_framework_info(fw_apk_path: str = _DEFAULT_FW_PATH) -> Dict[st
     res_ref_to_rid: Dict[str, int] = {}
 
     if not os.path.isfile(fw_apk_path) and fw_apk_path == _DEFAULT_FW_PATH:
-        sys_fw = "/system/framework/framework-res.apk"
-        if os.path.isfile(sys_fw):
-            fw_apk_path = sys_fw
+        for cand_fw in _DEFAULT_FW_CANDIDATES:
+            if cand_fw and os.path.isfile(cand_fw):
+                fw_apk_path = cand_fw
+                break
 
     if os.path.isfile(fw_apk_path):
         try:
@@ -7732,7 +7800,7 @@ def _encode_axml_value(
                     mask |= enums[p]
                 return 0x11, mask & 0xFFFFFFFF, None
 
-    if val.startswith("#") and len(val) in (4, 5, 7, 9):
+    if not ((fmt_mask & 0x02) and not (fmt_mask & 0x10)) and val.startswith("#") and len(val) in (4, 5, 7, 9):
         h = val[1:]
         try:
             if len(h) == 3:
@@ -7749,7 +7817,9 @@ def _encode_axml_value(
 
     cdim = _encode_complex_dimen(val)
     if cdim is not None:
-        return cdim[0], cdim[1], None
+        need_bit = 0x40 if cdim[0] == 0x05 else 0x80
+        if not ((fmt_mask & 0x02) and not (fmt_mask & need_bit)):
+            return cdim[0], cdim[1], None
 
     if val.startswith("0x") and (fmt_mask & 0x20004):
         try:
@@ -8054,7 +8124,7 @@ def _rename_dex_strings_fast(dex_bytes: bytes, orig_pkg: str, rename_package: st
             p += 1
         end = dex_bytes.index(0, p)
         sraw = dex_bytes[p:end]
-        if sraw.startswith(orig_b):
+        if sraw.startswith(orig_b) and (len(sraw) == len(orig_b) or sraw[len(orig_b):len(orig_b) + 1] in (b".", b":")):
             replaced[i] = rename_package + sraw[len(orig_b):].decode("utf-8", errors="surrogatepass")
         strings_raw.append((off, end + 1, sraw))
 
@@ -8076,8 +8146,22 @@ def _rename_dex_strings_fast(dex_bytes: bytes, orig_pkg: str, rename_package: st
     for new_i, old_i in enumerate(new_order):
         old_to_new[old_i] = new_i
 
+    prefix_types = {0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x2001}
+    tail_types = {0x2003, 0x1001, 0x2002, 0x2004, 0x2000, 0x2005, 0x1003, 0x1002, 0x2006, 0x1000}
+    if 0x2002 not in map_items or not set(map_items.keys()).issubset(prefix_types | tail_types):
+        return dex_bytes, 0
     ordered_map = sorted((off, t, sz) for t, (sz, off) in map_items.items())
-    dbg_sec_off = map_items.get(0x2003, (0, map_items[0x1001][1] if 0x1001 in map_items else map_items[0x2002][1]))[1]
+    dbg_sec_off = min(off for t, (_, off) in map_items.items() if t in tail_types)
+    if any(off >= dbg_sec_off for t, (_, off) in map_items.items() if t in prefix_types):
+        return dex_bytes, 0
+    if 0x2003 in map_items:
+        dbg_off_val = map_items[0x2003][1]
+        if 0x2001 in map_items and not (map_items[0x2001][1] < dbg_off_val):
+            return dex_bytes, 0
+        if dbg_off_val != dbg_sec_off:
+            return dex_bytes, 0
+    if 0x2000 in map_items and not any(o > map_items[0x2000][1] for o, _, _ in ordered_map):
+        return dex_bytes, 0
     buf = bytearray(dex_bytes[:dbg_sec_off])
 
     for i in range(type_sz):
@@ -8099,6 +8183,7 @@ def _rename_dex_strings_fast(dex_bytes: bytes, orig_pkg: str, rename_package: st
             struct.pack_into("<I", buf, p, old_to_new[v])
 
     code_offs: List[int] = []
+    seen_code_offs: Set[int] = set()
     for ci in range(cls_sz):
         cdata = _UNPACK_I(dex_bytes, cls_off + ci * 32 + 24)[0]
         if not cdata:
@@ -8116,7 +8201,8 @@ def _rename_dex_strings_fast(dex_bytes: bytes, orig_pkg: str, rename_package: st
                 _, p = _dex_read_uleb(dex_bytes, p)
                 _, p = _dex_read_uleb(dex_bytes, p)
                 coff, p = _dex_read_uleb(dex_bytes, p)
-                if coff:
+                if coff and coff not in seen_code_offs:
+                    seen_code_offs.add(coff)
                     code_offs.append(coff)
 
     W = _DEX_INSN_WIDTHS
@@ -9025,9 +9111,9 @@ class GboardPatcher:
         self._styles_cache = (styles_txt, styles, tag_to_styles)
         return self._styles_cache
 
-    def _run_cmd(self, cmd: list, desc: str):
+    def _run_cmd(self, cmd: list, desc: str, env: Optional[Dict[str, str]] = None):
         print(f"[*] {desc}...")
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         if res.returncode != 0:
             print(f"[!] ERROR in {desc} (Exit code {res.returncode}):")
             print(res.stderr or res.stdout)
@@ -9177,7 +9263,9 @@ class GboardPatcher:
         for idx, rel in pairs:
             ep = estart + rel
             esz, eflags, _ = struct.unpack_from("<HHI", chunk, ep)
-            if eflags & 0x0001:  # FLAG_COMPLEX
+            if eflags & 0x0008:  # FLAG_COMPACT
+                end = ep + 8
+            elif eflags & 0x0001:  # FLAG_COMPLEX
                 mcnt = struct.unpack_from("<I", chunk, ep + 12)[0]
                 end = ep + esz + mcnt * 12
             else:
@@ -9191,7 +9279,17 @@ class GboardPatcher:
     def _remap_entry_bytes(cls, entry: bytes, g_map: Dict[int, int], k_map: Dict[int, int]) -> bytes:
         """Remaps key index and any TYPE_STRING (0x03) global string indices inside an entry."""
         buf = bytearray(entry)
-        esz, eflags, ekey = struct.unpack_from("<HHI", buf, 0)
+        w0, eflags, w2 = struct.unpack_from("<HHI", buf, 0)
+        if eflags & 0x0008:  # FLAG_COMPACT
+            new_k = k_map[w0]
+            dt = (eflags >> 8) & 0xFF
+            new_data = g_map[w2] if dt == 0x03 else w2
+            if new_k <= 0xFFFF:
+                struct.pack_into("<HHI", buf, 0, new_k, eflags, new_data)
+                return bytes(buf)
+            non_compact_flags = eflags & ~0xFF08
+            return struct.pack("<HHIHBBI", 8, non_compact_flags, new_k, 8, 0, dt, new_data)
+        esz, ekey = w0, w2
         struct.pack_into("<I", buf, 4, k_map[ekey])
         if eflags & 0x0001:  # FLAG_COMPLEX
             mcnt = struct.unpack_from("<I", buf, 12)[0]
@@ -9260,12 +9358,11 @@ class GboardPatcher:
 
         _, _, split_stcnt, _, _, _, split_gstrs = cls._decode_strpool_strings(split_gpool, 0)
         if split_stcnt > 0:
-            # Skip styled pool appending if unexpected, map only unstyled suffix safely
-            base_gpool, str_to_idx = cls._append_strings_to_pool(base_gpool, split_gstrs[split_stcnt:])
-            g_map = {split_stcnt + i: str_to_idx[s] for i, s in enumerate(split_gstrs[split_stcnt:])}
-        else:
-            base_gpool, str_to_idx = cls._append_strings_to_pool(base_gpool, split_gstrs)
-            g_map = {i: str_to_idx[s] for i, s in enumerate(split_gstrs)}
+            raise ValueError(
+                f"Cannot merge split resources.arsc with styled string pool ({split_stcnt} styled string(s))"
+            )
+        base_gpool, str_to_idx = cls._append_strings_to_pool(base_gpool, split_gstrs)
+        g_map = {i: str_to_idx[s] for i, s in enumerate(split_gstrs)}
 
         for pid, split_pkg in split_pkgs.items():
             if pid not in base_pkgs:
@@ -9327,16 +9424,18 @@ class GboardPatcher:
                             struct.pack_into("<I", type_specs[tid], 4, len(type_specs[tid]))
                             struct.pack_into("<I", type_specs[tid], 12, secnt)
 
-                    scfg_sz = _UNPACK_I(scfg, 0)[0]
-                    scfg_prefix = scfg[:scfg_sz]
+                    def _norm_cfg(cfg_raw: bytes) -> bytes:
+                        if len(cfg_raw) < 4:
+                            return cfg_raw.rstrip(b"\x00")
+                        sz = _UNPACK_I(cfg_raw, 0)[0]
+                        return cfg_raw[4:min(sz, len(cfg_raw))].rstrip(b"\x00")
+
+                    scfg_norm = _norm_cfg(scfg)
                     merged_into_existing = False
                     tid_list = type_chunks_by_tid.setdefault(tid, [])
                     for idx_c, bch in enumerate(tid_list):
                         bshsz = _UNPACK_H(bch, 2)[0]
-                        if bshsz != sshsz:
-                            continue
-                        bcfg_sz = _UNPACK_I(bch, 20)[0]
-                        if bcfg_sz != scfg_sz or bch[20 : 20 + scfg_sz] != scfg_prefix:
+                        if _norm_cfg(bch[20:bshsz]) != scfg_norm:
                             continue
                         _, becnt, bshsz, bcfg, bentries = cls._unpack_type_entries(bch)
                         for e_i, e_b in remapped_entries.items():
@@ -9514,7 +9613,8 @@ class GboardPatcher:
             # Build existing name -> entry_idx across default chunk
             existing_name_idx: Dict[str, int] = {}
             for eidx, eb in def_entries.items():
-                ek = _UNPACK_I(eb, 4)[0]
+                w0, eflags, w2 = struct.unpack_from("<HHI", eb, 0)
+                ek = w0 if (eflags & 0x0008) else w2
                 if 0 <= ek < len(key_strs):
                     kn = key_strs[ek]
                     if kn and kn != "0_resource_name_obfuscated":
@@ -9594,7 +9694,11 @@ class GboardPatcher:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         merged_apk = self.work_dir / "merged_universal_base.apk"
 
-        if self.apk_input.suffix == ".apks" or (not self.apk_input.name.endswith(".apk") and zipfile.is_zipfile(self.apk_input)):
+        if self.apk_input.suffix == ".apks" or (
+            not self.apk_input.name.endswith(".apk")
+            and zipfile.is_zipfile(self.apk_input)
+            and ApkResourceReader._looks_like_apks(str(self.apk_input))
+        ):
             src_stat = self.apk_input.stat()
             stamp_obj = {
                 "source": str(self.apk_input),
@@ -9727,7 +9831,7 @@ class GboardPatcher:
         self._touched_dex_dirs.clear()
 
         self._run_cmd(
-            ["apktool", "d", "-f", "-b", "-j", str(self._workers), str(base_apk), "-o", str(self.decompiled_dir)],
+            [shutil.which("apktool") or "apktool", "d", "-f", "-b", "-j", str(self._workers), str(base_apk), "-o", str(self.decompiled_dir)],
             "Decompiling APK with Apktool"
         )
         st = base_apk.stat()
@@ -9834,6 +9938,8 @@ class GboardPatcher:
                 for match in sig_method_pattern.finditer(content):
                     method_text = match.group(1)
                     method_header = method_text.splitlines()[0]
+                    if re.search(r"\b(?:abstract|native)\b", method_header):
+                        continue
                     if (
                         "package info is not set correctly" in content
                         or "Package has more than one signature" in content
@@ -9861,6 +9967,8 @@ class GboardPatcher:
                     ret_type = match.group(2)
                     if "sget-object " in method_text and f"{ret_type}->a:{ret_type}" in method_text:
                         method_header = method_text.splitlines()[0]
+                        if re.search(r"\b(?:abstract|native)\b", method_header):
+                            continue
                         replacement = (
                             f"{method_header}\n"
                             "    .locals 1\n"
@@ -9876,6 +9984,8 @@ class GboardPatcher:
                 for match in sigutils_method_pattern.finditer(new_content):
                     method_text = match.group(1)
                     method_header = method_text.splitlines()[0]
+                    if re.search(r"\b(?:abstract|native)\b", method_header):
+                        continue
                     replacement = (
                         f"{method_header}\n"
                         "    .locals 1\n"
@@ -9891,6 +10001,8 @@ class GboardPatcher:
                 for match in run_method_pattern.finditer(new_content):
                     method_text = match.group(1)
                     method_header = method_text.splitlines()[0]
+                    if re.search(r"\b(?:abstract|native)\b", method_header):
+                        continue
                     replacement = (
                         f"{method_header}\n"
                         "    .locals 0\n"
@@ -11087,11 +11199,23 @@ class GboardPatcher:
                             pos = poff + phdr
                             for i in range(ecnt):
                                 if tflags & 0x01:
+                                    if pos + i * 4 + 4 > poff + pcsz:
+                                        break
                                     idx, eo = struct.unpack_from("<HH", arsc, pos + i * 4)
                                     if eo == 0xFFFF:
                                         continue
                                     ep = base_ep + eo * 4
+                                elif tflags & 0x02:
+                                    if pos + i * 2 + 2 > poff + pcsz:
+                                        break
+                                    idx = i
+                                    eo = _UNPACK_H(arsc, pos + i * 2)[0]
+                                    if eo == 0xFFFF:
+                                        continue
+                                    ep = base_ep + eo * 4
                                 else:
+                                    if pos + i * 4 + 4 > poff + pcsz:
+                                        break
                                     idx = i
                                     eo = struct.unpack_from("<i", arsc, pos + i * 4)[0]
                                     if eo == -1:
@@ -11099,8 +11223,15 @@ class GboardPatcher:
                                     ep = base_ep + eo
                                 if ep + 8 > poff + pcsz:
                                     continue
-                                sz, fl, _ = struct.unpack_from("<HHi", arsc, ep)
-                                if not (fl & 1) and ep + sz + 8 <= poff + pcsz:
+                                sz, fl, data_w = _UNPACK_HHI(arsc, ep)
+                                if fl & 0x0008:  # FLAG_COMPACT
+                                    dt = (fl >> 8) & 0xFF
+                                    rid = (pkg_id << 24) | (tid << 16) | idx
+                                    if dt == 3 and data_w < len(gs):
+                                        drw_files.setdefault(rid, []).append(gs[data_w])
+                                    elif dt == 1:
+                                        drw_aliases[rid] = data_w
+                                elif not (fl & 1) and ep + sz + 8 <= poff + pcsz:
                                     _, _, dt, dd = _UNPACK_HBBI(arsc, ep + sz)
                                     rid = (pkg_id << 24) | (tid << 16) | idx
                                     if dt == 3 and dd < len(gs):
@@ -12172,7 +12303,7 @@ class GboardPatcher:
                 elif role == "bottom_globe":
                     st = tokens["bottom_key_style"]
                 elif role in ("dark", "bottom_dark"):
-                    st = tokens["bottom_dark_style"]
+                    st = tokens.get("bottom_dark_style") or tokens["dark_key_style"]
                 else:
                     st = tokens["bottom_popup_style"]
                 copy_softkey_view(new_bottom, skv, st)
@@ -12257,7 +12388,7 @@ class GboardPatcher:
         unsigned_apk = self.work_dir / "unsigned.apk"
 
         # 1. Apktool build (use native system aapt2 + multi-thread jobs)
-        apktool_cmd = ["apktool", "b", "-j", str(self._workers)]
+        apktool_cmd = [shutil.which("apktool") or "apktool", "b", "-j", str(self._workers)]
         aapt2_path = shutil.which("aapt2")
         if aapt2_path:
             apktool_cmd.extend(["-a", aapt2_path])
@@ -12269,54 +12400,71 @@ class GboardPatcher:
     def _align_sign_and_verify(self, unsigned_apk: Path) -> None:
         """Runs zipalign -p 4, creates keystore if needed, and signs/verifies with apksigner."""
         aligned_apk = self.work_dir / "aligned.apk"
+        zipalign_bin = shutil.which("zipalign") or "zipalign"
+        apksigner_bin = shutil.which("apksigner") or "apksigner"
+        keytool_bin = shutil.which("keytool") or "keytool"
 
         # Zipalign (-p 4 page-aligns uncompressed native .so libs required by extractNativeLibs=false)
         if aligned_apk.exists():
             aligned_apk.unlink()
         self._run_cmd(
-            ["zipalign", "-v", "-p", "4", str(unsigned_apk), str(aligned_apk)],
+            [zipalign_bin, "-v", "-p", "4", str(unsigned_apk), str(aligned_apk)],
             "Aligning APK with zipalign"
         )
         self._run_cmd(
-            ["zipalign", "-c", "-p", "4", str(aligned_apk)],
+            [zipalign_bin, "-c", "-p", "4", str(aligned_apk)],
             "Verifying page alignment with zipalign"
         )
+
+        ks_pass = os.environ.get("GL_KS_PASS", "android")
+        sign_env = {**os.environ, "GL_KS_PASS": ks_pass}
 
         # Keystore generation (if not present)
         if not self.keystore_path.exists():
             print("[*] Generating local signing keystore...")
             subprocess.run([
-                "keytool", "-genkey", "-v",
+                keytool_bin, "-genkey", "-v",
                 "-keystore", str(self.keystore_path),
                 "-alias", "gboard_patch_key",
                 "-keyalg", "RSA",
                 "-keysize", "2048",
                 "-validity", "10000",
-                "-storepass", "android",
-                "-keypass", "android",
+                "-storepass:env", "GL_KS_PASS",
+                "-keypass:env", "GL_KS_PASS",
                 "-dname", "CN=GboardPatcher, OU=Mod, O=Custom, L=City, S=State, C=US"
-            ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            ], env=sign_env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         self.output_apk.parent.mkdir(parents=True, exist_ok=True)
-        if self.output_apk.exists():
-            self.output_apk.unlink()
-
-        self._run_cmd(
-            [
-                "apksigner", "sign",
-                "--ks", str(self.keystore_path),
-                "--ks-pass", "pass:android",
-                "--key-pass", "pass:android",
-                "--out", str(self.output_apk),
-                str(aligned_apk)
-            ],
-            "Signing APK with apksigner"
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{self.output_apk.stem}_",
+            suffix=".apk.tmp",
+            dir=str(self.output_apk.parent),
         )
+        os.close(tmp_fd)
+        tmp_signed = Path(tmp_name)
+        try:
+            self._run_cmd(
+                [
+                    apksigner_bin, "sign",
+                    "--ks", str(self.keystore_path),
+                    "--ks-pass", "env:GL_KS_PASS",
+                    "--key-pass", "env:GL_KS_PASS",
+                    "--out", str(tmp_signed),
+                    str(aligned_apk)
+                ],
+                "Signing APK with apksigner",
+                env=sign_env,
+            )
 
-        self._run_cmd(
-            ["apksigner", "verify", "--verbose", str(self.output_apk)],
-            "Verifying APK signature"
-        )
+            self._run_cmd(
+                [apksigner_bin, "verify", "--verbose", str(tmp_signed)],
+                "Verifying APK signature"
+            )
+            os.replace(tmp_signed, self.output_apk)
+        except BaseException:
+            if tmp_signed.exists():
+                tmp_signed.unlink()
+            raise
         print("  ✓ Signature verified successfully.")
         print(f"\n✨ SUCCESS! Patched and signed Gboard APK is ready at:\n👉 {self.output_apk}")
 
@@ -13075,6 +13223,7 @@ class GboardPatcher:
         a11y_stem: Optional[str],
         ime_meta: Dict[str, str],
         is_non_english: bool,
+        mode: str = "add",
     ) -> Tuple[str, Optional[ET.Element]]:
         """Builds a <keyboard_group> XML string (and returns any template element matched on ime_node).
         For non-English IMEs preserves native non-prime keyboards, native prime header/handlers
@@ -13121,8 +13270,6 @@ class GboardPatcher:
                         template_kbg = kg
                         template_root = kr
 
-        ime_cls = (ime_node.get("class") or ime_meta.get("ime_class") or "").strip()
-        is_japanese_mozc = ("mozc" in ime_cls) or ("Japanese" in ime_cls)
         if template_kbg is None:
             return self._build_keyboard_group_xml(
                 variant=variant,
@@ -13163,7 +13310,6 @@ class GboardPatcher:
                 new_kbg.set(mk, ime_meta[mk])
 
         ck_clean = custom_kb_stem[5:] if custom_kb_stem.startswith("@xml/") else custom_kb_stem
-        bp_clean = base_prime_stem[5:] if base_prime_stem.startswith("@xml/") else base_prime_stem
         if not any(kb_el.get("type") == "prime" for kb_el in new_kbg.iter("keyboard")):
             def _inline_kbg_includes(parent_el: ET.Element, seen_refs: Set[str]) -> None:
                 for ch_el in list(parent_el):
@@ -13187,6 +13333,10 @@ class GboardPatcher:
         for kb_el in new_kbg.iter("keyboard"):
             if kb_el.get("type") == "prime":
                 replaced_prime = True
+                if mode == "swap":
+                    for m_el in list(kb_el):
+                        if m_el.tag == "merge":
+                            kb_el.remove(m_el)
                 ET.SubElement(kb_el, "merge", {"def": f"@xml/{ck_clean}"})
 
         if not replaced_prime:
@@ -13316,6 +13466,8 @@ class GboardPatcher:
         if not after_offs:
             return dex_bytes
         tail_start = min(after_offs)
+        if any(sec[t][1] >= tail_start for t in (0x2002, 0x1001, 0x2003, 0x2004, 0x2001) if t in sec):
+            return dex_bytes
 
         remove_ranges: List[Tuple[int, int]] = []
         keep_cdefs: List[List[int]] = []
@@ -13490,7 +13642,7 @@ class GboardPatcher:
 
         patch_cls = dex_dir / "PatchImeHooks.class"
         if (not patch_cls.is_file()) or (patch_java.stat().st_mtime > patch_cls.stat().st_mtime):
-            subprocess.run(["javac", "-cp", str(apktool_jar), str(patch_java)], check=True)
+            subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(patch_java)], check=True)
 
         cache_dir = dex_dir / ".hooks_cache"
         cache_key = hasher.hexdigest()[:16] + "_" + hashlib.sha256(patch_java.read_bytes()).hexdigest()[:16]
@@ -13538,13 +13690,16 @@ class GboardPatcher:
         reloc_map: Dict[str, Tuple[bytes, bool]] = {}
         all_targets: Set[str] = set()
         for idx_d, tgts in by_idx_targets.items():
-            if not tgts or idx_d >= len(dex_blobs):
+            if not tgts:
                 continue
+            if idx_d >= len(dex_blobs):
+                return None
             fn, rb, is_c = dex_blobs[idx_d]
             stripped = GboardPatcher._strip_dex_classes_fast(rb, tgts)
-            if stripped is not rb:
-                reloc_map[fn] = (stripped, is_c)
-                all_targets.update(tgts)
+            if stripped is rb:
+                return None
+            reloc_map[fn] = (stripped, is_c)
+            all_targets.update(tgts)
         if not reloc_map:
             return None
         return reloc_map, hooks_bytes, all_targets
@@ -14508,6 +14663,7 @@ class GboardPatcher:
                                 a11y_stem=a11y_stem,
                                 ime_meta=ime_meta,
                                 is_non_english=True,
+                                mode="swap",
                             )
                             if matched_ch is not None:
                                 par_children = list(ime_node)
@@ -14601,6 +14757,7 @@ class GboardPatcher:
                                 a11y_stem=a11y_stem,
                                 ime_meta=ime_meta,
                                 is_non_english=target_is_non_en,
+                                mode="add",
                             )
                             done_sub = False
                             children = list(ime_node)
@@ -14734,7 +14891,7 @@ class GboardPatcher:
                     smali_asm = dex_dir / "SmaliAsm.java"
                     apktool_jar = self._find_apktool_jar()
                     if smali_dir.is_dir() and smali_asm.is_file() and apktool_jar is not None:
-                        subprocess.run(["javac", "-cp", str(apktool_jar), str(smali_asm)], check=True)
+                        subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(smali_asm)], check=True)
                         subprocess.run(
                             ["java", "-cp", f"{smali_asm.parent}{os.pathsep}{apktool_jar}", "SmaliAsm", "21", str(extra_dex_path), str(smali_dir)],
                             check=True,
@@ -14910,6 +15067,15 @@ def compile_layout_spec_to_dir(
 ) -> Dict[str, Any]:
     """Compiles a declarative layout dict into Gboard XMLs, body layout, subtype snippet, and bundled assets."""
     compiler = GboardLayoutCompiler(data)
+    if (
+        not compiler.variant
+        or compiler.variant in (".", "..")
+        or ".." in compiler.variant
+        or "/" in compiler.variant
+        or "\\" in compiler.variant
+        or os.path.isabs(compiler.variant)
+    ):
+        raise ValueError(f"Invalid layout variant name: {compiler.variant!r}")
     os.makedirs(outdir, exist_ok=True)
 
     kb_path = os.path.join(outdir, f"keyboard_{compiler.variant}.xml")
@@ -15001,7 +15167,7 @@ def main():
     compile_parser = subparsers.add_parser("compile", help="Compile layout JSON into Gboard XML files + assets")
     compile_parser.add_argument("layout_json", help="Path to layout JSON")
     compile_parser.add_argument("-o", "--outdir", required=True, help="Directory to output compiled XML files")
-    compile_parser.add_argument("--bundle-assets", action="store_true", default=True, help="Include standalone vector icons and fallback layouts")
+    compile_parser.add_argument("--bundle-assets", action=argparse.BooleanOptionalAction, default=True, help="Include standalone vector icons and fallback layouts")
 
     # Export Gboard native JSON (*_moshi.json)
     json_parser = subparsers.add_parser("export-json", help="Export layout to Gboard's native JSON format (*_moshi.json)")

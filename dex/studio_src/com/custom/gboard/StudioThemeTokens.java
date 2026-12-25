@@ -268,8 +268,7 @@ public final class StudioThemeTokens {
         String ref = uiIcons.get(keyOrRef);
         if (ref == null || ref.isEmpty()) ref = specialIcons.get(keyOrRef);
         if (ref == null || ref.isEmpty()) ref = specialIcons.get(keyOrRef.toUpperCase(Locale.ROOT));
-        if (ref == null || ref.isEmpty()) ref = mapLegacyGlIcRef(keyOrRef);
-        if ((ref == null || ref.isEmpty())) {
+        if (ref == null || ref.isEmpty()) {
             String alias = null;
             if ("drag".equals(keyOrRef)) alias = "more";
             else if ("expand_less".equals(keyOrRef)) alias = "arrow_up";
@@ -279,6 +278,7 @@ public final class StudioThemeTokens {
             else if ("auto_awesome".equals(keyOrRef)) alias = "palette";
             if (alias != null) ref = uiIcons.get(alias);
         }
+        if (ref == null || ref.isEmpty()) ref = mapLegacyGlIcRef(keyOrRef);
         Context tctx = themedContext(ctx);
         int id = resolveDrawable(tctx, ref);
         if (id == 0 && !"shift".equals(keyOrRef)) {
@@ -308,8 +308,10 @@ public final class StudioThemeTokens {
         if (sInstance == null) {
             synchronized (StudioThemeTokens.class) {
                 if (sInstance == null) {
+                    if (ctx == null) return null;
                     JSONObject obj = loadAssetJson(ctx, "gl_studio/theme_tokens.json");
-                    sInstance = new StudioThemeTokens(ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx, obj);
+                    Context appCtx = ctx.getApplicationContext();
+                    sInstance = new StudioThemeTokens(appCtx != null ? appCtx : ctx, obj);
                 }
             }
         }
@@ -365,6 +367,7 @@ public final class StudioThemeTokens {
     }
 
     public static int resolveLayoutOrAttr(Context ctx, String ref) {
+        if (ctx == null) return 0;
         if (ref != null && !ref.trim().isEmpty()) {
             String trimmed = ref.trim();
             String defType = trimmed.startsWith("@attr/") ? "attr" : "layout";
@@ -388,7 +391,7 @@ public final class StudioThemeTokens {
     }
 
     public static int resolveRes(Context ctx, String defType, String ref) {
-        if (ref == null || ref.isEmpty()) return 0;
+        if (ctx == null || ref == null || ref.isEmpty()) return 0;
         String clean = ref.trim();
         String type = defType;
         if (clean.startsWith("?")) {

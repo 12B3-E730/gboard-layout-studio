@@ -78,6 +78,9 @@ public final class LayoutSettingsView extends LinearLayout {
     private int viewMode = MODE_SETTINGS;
     private int jsonFormatMode = 0; // 0=Clean, 1=Studio Meta, 2=Moshi
     private boolean isBinding = false;
+    private boolean engExpanded = false;
+    private boolean rawJsonDirty = false;
+    private String lastRenderedJson = "";
     private final String[] previewCtxState = new String[] {""};
     private final String[] previewModeState = new String[] {""};
     private final boolean[] previewShiftState = new boolean[] {false};
@@ -103,9 +106,18 @@ public final class LayoutSettingsView extends LinearLayout {
         bindMode(spec, rawJsonMode ? MODE_JSON : MODE_SETTINGS);
     }
 
+    public boolean isRawJsonDirty() {
+        return viewMode == MODE_JSON && rawJsonDirty;
+    }
+
+    public void clearRawJsonDirty() {
+        this.rawJsonDirty = false;
+    }
+
     public void bindMode(LayoutSpec spec, int mode) {
         this.spec = spec;
         this.viewMode = mode;
+        this.rawJsonDirty = false;
         render();
     }
 
@@ -331,7 +343,11 @@ public final class LayoutSettingsView extends LinearLayout {
         String engSummary = shortClass(spec.keyboardClass)
             + (spec.dynamicLayout != null ? " • dyn:" + spec.dynamicLayout : "")
             + (!spec.motionEventHandlers.isEmpty() ? " • " + spec.motionEventHandlers.size() + " handlers" : "");
-        LinearLayout engCard = theme.collapsibleCard(ctx, "Keyboard Class, States & IME Metadata", engSummary, false, engBody);
+        LinearLayout engCard = theme.collapsibleCard(
+            ctx, "Keyboard Class, States & IME Metadata", engSummary, engExpanded, engBody,
+            new StudioUiTheme.ToggleCallback() {
+                @Override public void onToggled(boolean expanded) { engExpanded = expanded; }
+            });
         LayoutParams eclp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         eclp.topMargin = theme.dp(10);
         bodyContainer.addView(engCard, eclp);
@@ -601,11 +617,14 @@ public final class LayoutSettingsView extends LinearLayout {
                 if (ro == null) continue;
                 final String m = StudioDynamicBuilder.readRuleMode(ro);
                 final List<String> sfxList = StudioDynamicBuilder.readRuleSuffixes(ro);
-                final String sfxPrev = StudioDynamicBuilder.formatSuffixPreview(sfxList, 3);
+                final String sfxRegex = StudioDynamicBuilder.readRuleSuffixRegex(ro);
+                final String sfxPrev = !sfxList.isEmpty()
+                    ? StudioDynamicBuilder.formatSuffixPreview(sfxList, 3)
+                    : (!sfxRegex.isEmpty() ? ("/" + sfxRegex + "/") : "");
                 final int pri = ro.optInt("priority", 0);
                 final boolean ac = ro.optBoolean("auto_case", false);
                 final List<StudioDynamicBuilder.DynTarget> tgts = StudioDynamicBuilder.parseRuleTargets(ro);
-                boolean grouped = sfxList.size() > 1 || tgts.size() > 1;
+                boolean grouped = sfxList.size() > 1 || tgts.size() > 1 || !sfxRegex.isEmpty();
 
                 StudioDynamicBuilder.RuleDisplayItem it = new StudioDynamicBuilder.RuleDisplayItem();
                 it.isGrouped = grouped;
@@ -644,7 +663,7 @@ public final class LayoutSettingsView extends LinearLayout {
                 it.onEdit = new Runnable() {
                     @Override public void run() { showEditGlobalRuleDialog(rIdx); }
                 };
-                if (!grouped && tgts.size() == 1) {
+                if (!grouped && tgts.size() == 1 && sfxRegex.isEmpty()) {
                     it.onTap = new Runnable() {
                         @Override public void run() {
                             final StudioDynamicBuilder.DynTarget onlyT = tgts.get(0);
@@ -735,6 +754,8 @@ public final class LayoutSettingsView extends LinearLayout {
         } catch (Throwable t) {
             jsonText = "{}";
         }
+        lastRenderedJson = jsonText;
+        rawJsonDirty = false;
         final EditText jsonEt = theme.editText(ctx, "Layout JSON", jsonText, false);
         jsonEt.setTypeface(Typeface.MONOSPACE);
         jsonEt.setTextSize(11.5f);
@@ -760,6 +781,21 @@ public final class LayoutSettingsView extends LinearLayout {
                     final int idx = i;
                     opts.add(new StudioUiTheme.MenuOption("list", fmtLabels[i], jsonFormatMode == i, false, new Runnable() {
                         @Override public void run() {
+                            if (jsonFormatMode == idx) return;
+                            if (rawJsonDirty) {
+                                theme.dialog(ctx, "Unapplied JSON Changes")
+                                    .setMessage("Switch JSON format and discard your unapplied edits?")
+                                    .setNeutralButton("Discard", new DialogInterface.OnClickListener() {
+                                        @Override public void onClick(DialogInterface d, int w) {
+                                            rawJsonDirty = false;
+                                            jsonFormatMode = idx;
+                                            render();
+                                        }
+                                    })
+                                    .setNegativeButton("Stay", null)
+                                    .show();
+                                return;
+                            }
                             jsonFormatMode = idx;
                             render();
                         }
@@ -817,7 +853,13 @@ public final class LayoutSettingsView extends LinearLayout {
         jsonEt.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { updateLineNumbers.run(); }
+            @Override public void afterTextChanged(Editable s) {
+                updateLineNumbers.run();
+                if (!isBinding && jsonFormatMode != 2) {
+                    String cur = s != null ? s.toString() : "";
+                    rawJsonDirty = !cur.equals(lastRenderedJson);
+                }
+            }
         });
 
         editorFrame.addView(lineNumTv, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -830,7 +872,10 @@ public final class LayoutSettingsView extends LinearLayout {
                     try {
                         LayoutSpec parsed = StudioJsonCodec.fromJsonString(jsonEt.getText().toString());
                         parsed.studioId = spec.studioId;
+                        rawJsonDirty = false;
+                        LayoutSettingsView.this.spec = parsed;
                         listener.onSpecReplaced(parsed, "Apply raw JSON edit");
+                        render();
                         com.custom.gboard.ui.StudioUiTheme.showSnackbar(LayoutSettingsView.this, "Applied JSON to editor!");
                     } catch (Throwable t) {
                         theme.dialog(ctx, "Invalid JSON").setMessage(t.getMessage()).setPositiveButton("OK", null).show();
@@ -862,6 +907,7 @@ public final class LayoutSettingsView extends LinearLayout {
                                     String v = et.getText().toString().trim();
                                     if (!v.isEmpty()) {
                                         spec.keyboardClass = v;
+                                        engExpanded = true;
                                         listener.onSpecMutated("Edit keyboard_class");
                                         render();
                                     }
@@ -869,6 +915,7 @@ public final class LayoutSettingsView extends LinearLayout {
                             }).setNegativeButton("Cancel", null).show();
                     } else {
                         spec.keyboardClass = opts.get(w);
+                        engExpanded = true;
                         listener.onSpecMutated("Set keyboard_class");
                         render();
                     }
@@ -897,6 +944,7 @@ public final class LayoutSettingsView extends LinearLayout {
             .setNeutralButton("Clear", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
                     spec.dynamicLayout = null;
+                    engExpanded = true;
                     listener.onSpecMutated("Clear dynamic_layout");
                     render();
                 }
@@ -917,6 +965,7 @@ public final class LayoutSettingsView extends LinearLayout {
                     item.setOnClickListener(new OnClickListener() {
                         @Override public void onClick(View v) {
                             spec.dynamicLayout = name;
+                            engExpanded = true;
                             listener.onSpecMutated("Set dynamic_layout " + name);
                             dlg.dismiss();
                             render();
@@ -984,6 +1033,7 @@ public final class LayoutSettingsView extends LinearLayout {
                         }
                     }
                     et.setText(next);
+                    engExpanded = true;
                     render();
                 }
             });
@@ -1000,6 +1050,7 @@ public final class LayoutSettingsView extends LinearLayout {
         final boolean isMode = "modes".equals(bucketKey);
         JSONObject bucketObj = spec.dynamicRules != null ? spec.dynamicRules.optJSONObject(bucketKey) : null;
         JSONObject curObj = (bucketObj != null && origName != null) ? bucketObj.optJSONObject(origName) : null;
+        final String baseEntryJson = curObj != null ? curObj.toString() : "{}";
         if (curObj == null) curObj = new JSONObject();
 
         LinearLayout box = new LinearLayout(ctx);
@@ -1087,16 +1138,25 @@ public final class LayoutSettingsView extends LinearLayout {
                             map = new JSONObject();
                             dr.put(bucketKey, map);
                         }
-                        if (origName != null && !origName.equals(keyName)) {
-                            map.remove(origName);
+                        if ((origName == null || !origName.equals(keyName)) && map.has(keyName)) {
+                            theme.dialog(ctx, "Entry Already Exists")
+                                .setMessage("'" + keyName + "' already exists in " + bucketKey + ". Choose a different name.")
+                                .setPositiveButton("OK", null)
+                                .show();
+                            return;
                         }
-                        JSONObject entryObj = new JSONObject();
+                        JSONObject entryObj = new JSONObject(baseEntryJson);
+                        entryObj.remove("priority");
                         try {
                             int p = Integer.parseInt(etPri.getText().toString().trim());
                             if (p != 0) entryObj.put("priority", p);
                         } catch (NumberFormatException ignored) {}
                         if (cbAc.isChecked()) entryObj.put("auto_case", true);
+                        else entryObj.remove("auto_case");
                         StudioDynamicBuilder.writeRuleTargets(entryObj, workingTargets);
+                        if (origName != null && !origName.equals(keyName)) {
+                            map.remove(origName);
+                        }
                         map.put(keyName, entryObj);
                         listener.onSpecMutated("Save dynamic_rules." + bucketKey);
                         render();
@@ -1181,7 +1241,10 @@ public final class LayoutSettingsView extends LinearLayout {
                     if (cs.ifExpr.isEmpty()) return;
                     try {
                         String sc = etScale.getText().toString().trim();
-                        if (!sc.isEmpty()) cs.scaling = Double.parseDouble(sc);
+                        if (!sc.isEmpty()) {
+                            double val = Double.parseDouble(sc);
+                            if (Double.isFinite(val) && val > 0.0) cs.scaling = val;
+                        }
                     } catch (NumberFormatException ignored) {}
                     String rTxt = etRows.getText().toString().trim();
                     if (!rTxt.isEmpty()) {

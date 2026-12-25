@@ -69,6 +69,7 @@ public final class KeyboardCanvasView extends LinearLayout {
     private String simContext = "";
     private boolean simShift = false;
     private boolean simBarExpanded = false;
+    private boolean resettingSimInput = false;
     private boolean debugOverlay = false;
     private boolean collapsed = false;
 
@@ -158,6 +159,7 @@ public final class KeyboardCanvasView extends LinearLayout {
         simCtxInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (resettingSimInput) return;
                 simContext = s != null ? s.toString() : "";
                 renderBoard();
             }
@@ -221,8 +223,49 @@ public final class KeyboardCanvasView extends LinearLayout {
         collapsedLabel.setText("Canvas Collapsed • Selected " + keyDesc + " (" + activeLayer + ")");
     }
 
+    private void resetInteractionModes() {
+        swapMode = false;
+        swapSrcRow = -1;
+        swapSrcCol = -1;
+        batchMode = false;
+        batchCoords.clear();
+    }
+
+    private void resetAllStateForSpec() {
+        activeLayer = LAYER_BASE;
+        selRow = 0;
+        selCol = 0;
+        resetInteractionModes();
+        simMode = "";
+        simContext = "";
+        simShift = false;
+        simBarExpanded = false;
+        simPanel.setVisibility(GONE);
+        if (simCtxInput != null && simCtxInput.getText() != null && simCtxInput.getText().length() > 0) {
+            resettingSimInput = true;
+            try {
+                simCtxInput.setText("");
+            } finally {
+                resettingSimInput = false;
+            }
+        }
+    }
+
+    private boolean isActiveAltPage() {
+        return spec != null && spec.altPages != null && spec.altPages.containsKey(activeLayer);
+    }
+
     public void setSpec(LayoutSpec spec) {
+        boolean specChanged = (this.spec != spec);
         this.spec = spec;
+        if (specChanged) {
+            resetAllStateForSpec();
+        } else if (!LAYER_BASE.equals(activeLayer) && !LAYER_SHIFT.equals(activeLayer)
+                && !LAYER_CAPS.equals(activeLayer) && !LAYER_ALT.equals(activeLayer)
+                && !isActiveAltPage()) {
+            activeLayer = LAYER_BASE;
+            resetInteractionModes();
+        }
         clampSelection();
         renderAll();
     }
@@ -275,7 +318,7 @@ public final class KeyboardCanvasView extends LinearLayout {
 
     public List<List<KeySpec>> getActivePageRows() {
         if (spec == null) return new ArrayList<>();
-        if (activeLayer.startsWith("SUB_CATEGORY_") && spec.altPages != null && spec.altPages.containsKey(activeLayer)) {
+        if (isActiveAltPage()) {
             return spec.altPages.get(activeLayer);
         }
         return spec.rows;
@@ -299,6 +342,8 @@ public final class KeyboardCanvasView extends LinearLayout {
                 @Override public void onClick(View v) {
                     activeLayer = layer;
                     simShift = LAYER_SHIFT.equals(layer) || LAYER_CAPS.equals(layer);
+                    resetInteractionModes();
+                    clampSelection();
                     renderAll();
                     listener.onKeySelected(selRow, selCol, activeLayer);
                 }
@@ -312,6 +357,8 @@ public final class KeyboardCanvasView extends LinearLayout {
                 TextView pill = theme.segmentedTab(ctx, null, pageName.replace("SUB_CATEGORY_", "Page "), pageName.equals(activeLayer), new OnClickListener() {
                     @Override public void onClick(View v) {
                         activeLayer = pageName;
+                        resetInteractionModes();
+                        clampSelection();
                         renderAll();
                         listener.onKeySelected(selRow, selCol, activeLayer);
                     }
@@ -675,7 +722,18 @@ public final class KeyboardCanvasView extends LinearLayout {
                         selCol = cIdx;
                         renderBoard();
                         listener.onKeySelected(selRow, selCol, activeLayer);
-                        showKeyContextMenu(v, rIdx, cIdx);
+                        View anchor = boardContainer;
+                        if (rIdx >= 0 && rIdx < boardContainer.getChildCount()) {
+                            View rv = boardContainer.getChildAt(rIdx);
+                            if (rv instanceof ViewGroup) {
+                                int ci = cIdx + (debugOverlay ? 1 : 0);
+                                ViewGroup rg = (ViewGroup) rv;
+                                if (ci >= 0 && ci < rg.getChildCount()) {
+                                    anchor = rg.getChildAt(ci);
+                                }
+                            }
+                        }
+                        showKeyContextMenu(anchor, rIdx, cIdx);
                         return true;
                     }
                 });
@@ -815,6 +873,7 @@ public final class KeyboardCanvasView extends LinearLayout {
             String coord = r + "," + c;
             if (batchCoords.contains(coord)) batchCoords.remove(coord);
             else batchCoords.add(coord);
+            renderToolsRow();
             renderBatchBar();
             renderBoard();
             return;
@@ -823,6 +882,14 @@ public final class KeyboardCanvasView extends LinearLayout {
             if (swapSrcRow < 0) {
                 swapSrcRow = r;
                 swapSrcCol = c;
+                renderBoard();
+                return;
+            }
+            if (swapSrcRow == r && swapSrcCol == c) {
+                swapSrcRow = -1;
+                swapSrcCol = -1;
+                swapMode = false;
+                renderToolsRow();
                 renderBoard();
                 return;
             }
@@ -837,9 +904,12 @@ public final class KeyboardCanvasView extends LinearLayout {
             swapSrcRow = -1;
             swapSrcCol = -1;
             swapMode = false;
+            selRow = r;
+            selCol = c;
+            clampSelection();
             renderToolsRow();
             renderBoard();
-            listener.onKeySelected(r, c, activeLayer);
+            listener.onKeySelected(selRow, selCol, activeLayer);
             return;
         }
         selRow = r;
@@ -1027,10 +1097,10 @@ public final class KeyboardCanvasView extends LinearLayout {
                 }));
             }
         }
-        if (activeLayer.startsWith("SUB_CATEGORY_")) {
+        if (isActiveAltPage()) {
             opts.add(new StudioUiTheme.MenuOption("copy", "Clone Base Rows into Page", false, false, new Runnable() {
                 @Override public void run() {
-                    if (spec != null && spec.altPages != null && activeLayer.startsWith("SUB_CATEGORY_")) {
+                    if (isActiveAltPage()) {
                         spec.altPages.put(activeLayer, LayoutSpec.cloneRows(spec.rows));
                         clampSelection();
                         listener.onSpecMutated("Clone base into " + activeLayer);
@@ -1041,9 +1111,11 @@ public final class KeyboardCanvasView extends LinearLayout {
             }));
             opts.add(new StudioUiTheme.MenuOption("delete", "Remove Current Sub-Page", false, true, new Runnable() {
                 @Override public void run() {
-                    if (spec != null && spec.altPages != null) {
+                    if (isActiveAltPage()) {
                         spec.altPages.remove(activeLayer);
                         activeLayer = LAYER_BASE;
+                        resetInteractionModes();
+                        clampSelection();
                         listener.onSpecMutated("Remove sub-page");
                         renderAll();
                         listener.onKeySelected(selRow, selCol, activeLayer);
@@ -1076,10 +1148,16 @@ public final class KeyboardCanvasView extends LinearLayout {
                     String txt = et.getText() != null ? et.getText().toString().trim() : "";
                     if (txt.isEmpty()) return;
                     String[] toks = txt.split("\\s+");
-                    if (toks.length == 1 && txt.length() > 3 && !StudioLayoutModel.SPECIAL_CONFIGS.containsKey(txt)) {
-                        // Continuous letters e.g. "qwertyuiop"
-                        toks = new String[txt.length()];
-                        for (int i = 0; i < txt.length(); i++) toks[i] = String.valueOf(txt.charAt(i));
+                    int cpCount = txt.codePointCount(0, txt.length());
+                    if (toks.length == 1 && cpCount > 3 && !StudioLayoutModel.SPECIAL_CONFIGS.containsKey(txt.toUpperCase(Locale.ROOT))) {
+                        // Continuous characters (code-point safe) e.g. "qwertyuiop"
+                        List<String> cps = new ArrayList<>(cpCount);
+                        for (int off = 0; off < txt.length(); ) {
+                            int cp = txt.codePointAt(off);
+                            cps.add(new String(Character.toChars(cp)));
+                            off += Character.charCount(cp);
+                        }
+                        toks = cps.toArray(new String[0]);
                     }
                     List<KeySpec> newRow = new ArrayList<>();
                     for (String t : toks) {
@@ -1109,8 +1187,10 @@ public final class KeyboardCanvasView extends LinearLayout {
     }
 
     private void addKeyToSelectedRow() {
+        if (spec == null) return;
         List<List<KeySpec>> rows = getActivePageRows();
         if (rows.isEmpty()) addNewRow();
+        clampSelection();
         List<KeySpec> row = rows.get(selRow);
         row.add(newKeySample("x"));
         selCol = row.size() - 1;
@@ -1120,6 +1200,7 @@ public final class KeyboardCanvasView extends LinearLayout {
     }
 
     private void addNewRow() {
+        if (spec == null) return;
         List<List<KeySpec>> rows = getActivePageRows();
         List<KeySpec> nr = new ArrayList<>();
         nr.add(newKeySample("a"));
@@ -1162,12 +1243,15 @@ public final class KeyboardCanvasView extends LinearLayout {
     }
 
     private void addAltPageNamed(String name) {
+        if (spec == null) return;
         if (spec.altPages == null) spec.altPages = new LinkedHashMap<>();
         if (!spec.altPages.containsKey(name)) {
             spec.altPages.put(name, LayoutSpec.cloneRows(spec.rows));
             listener.onSpecMutated("Add alt page " + name);
         }
         activeLayer = name;
+        resetInteractionModes();
+        clampSelection();
         renderAll();
         listener.onKeySelected(selRow, selCol, activeLayer);
     }
@@ -1182,7 +1266,7 @@ public final class KeyboardCanvasView extends LinearLayout {
                 @Override public void onClick(DialogInterface dialog, int which) {
                     try {
                         double w = Double.parseDouble(et.getText().toString().trim());
-                        if (w <= 0) return;
+                        if (!Double.isFinite(w) || w <= 0.0) return;
                         List<List<KeySpec>> rows = getActivePageRows();
                         for (String coord : batchCoords) {
                             int[] rc = parseCoord(coord);

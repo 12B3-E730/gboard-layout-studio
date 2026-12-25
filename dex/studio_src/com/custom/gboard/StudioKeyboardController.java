@@ -58,8 +58,8 @@ public final class StudioKeyboardController {
     private static volatile String sFirstError = "";
     private static volatile String sLastError = "";
     private static final java.util.ArrayDeque<String> sErrorHistory = new java.util.ArrayDeque<>();
-    private static final Map<KeyboardDef, CompiledRuntime> sCompiledCache =
-        Collections.synchronizedMap(new java.util.WeakHashMap<KeyboardDef, CompiledRuntime>());
+    private static final Map<KeyboardDef, WeakReference<CompiledRuntime>> sCompiledCache =
+        Collections.synchronizedMap(new java.util.WeakHashMap<KeyboardDef, WeakReference<CompiledRuntime>>());
     private static final Map<KeyboardDef, KeyboardDef> sTemplateByDef =
         Collections.synchronizedMap(new java.util.WeakHashMap<KeyboardDef, KeyboardDef>());
     private static final Map<String, KeyboardDef> sTemplateByVariant =
@@ -217,7 +217,7 @@ public final class StudioKeyboardController {
             int initialViewId = resolveDefaultBodyViewId(null, tokens, bodyTpl);
 
             CompiledRuntime runtime = StudioRuntimeCompiler.compile(ctx, spec, rawFallbackDef, initialViewId);
-            sCompiledCache.put(runtime.keyboardDef, runtime);
+            sCompiledCache.put(runtime.keyboardDef, new WeakReference<>(runtime));
             sTemplateByDef.put(runtime.keyboardDef, rawFallbackDef);
             return runtime.keyboardDef;
         } catch (Throwable t) {
@@ -244,7 +244,8 @@ public final class StudioKeyboardController {
         }
         this.templateKeyboardDef = mappedTpl != null ? mappedTpl : activeDef;
 
-        CompiledRuntime cached = activeDef != null ? sCompiledCache.remove(activeDef) : null;
+        WeakReference<CompiledRuntime> cachedRef = activeDef != null ? sCompiledCache.remove(activeDef) : null;
+        CompiledRuntime cached = cachedRef != null ? cachedRef.get() : null;
         if (cached != null) {
             this.compiled = cached;
         } else {
@@ -386,6 +387,7 @@ public final class StudioKeyboardController {
         }
         dismissPicker();
         preEventLiveContext = null;
+        attachedBodyView = null;
     }
 
     public boolean preHandleEvent(String actionName, int keyCode, Object data) {
@@ -571,21 +573,21 @@ public final class StudioKeyboardController {
         if (persistAsActive) {
             StudioStore.setActiveLayout(ctx, spec.studioId);
         }
-        KeyboardViewDef curActive = kb != null ? kb.getActiveBodyViewDef() : null;
-        int curBodyId = curActive != null ? curActive.b : (compiled != null ? compiled.bodyViewId : tokens.viewAId);
-        int nextBodyId = pickAlternateBodyViewId(curBodyId);
-        CompiledRuntime nextRuntime = StudioRuntimeCompiler.compile(ctx, spec, templateKeyboardDef, nextBodyId);
-        this.compiled = nextRuntime;
-        this.loadedRevision = StudioStore.getRevision(ctx);
-        this.loadedLayoutId = spec.studioId != null ? spec.studioId : "";
-        this.activeMode = "";
-        installRuntimeKeyboardDef(nextRuntime, curBodyId);
         try {
+            KeyboardViewDef curActive = kb != null ? kb.getActiveBodyViewDef() : null;
+            int curBodyId = curActive != null ? curActive.b : (compiled != null ? compiled.bodyViewId : tokens.viewAId);
+            int nextBodyId = pickAlternateBodyViewId(curBodyId);
+            CompiledRuntime nextRuntime = StudioRuntimeCompiler.compile(ctx, spec, templateKeyboardDef, nextBodyId);
+            this.compiled = nextRuntime;
+            this.loadedRevision = StudioStore.getRevision(ctx);
+            this.loadedLayoutId = spec.studioId != null ? spec.studioId : "";
+            this.activeMode = "";
+            installRuntimeKeyboardDef(nextRuntime, curBodyId);
             kb.reloadBodyViewDef(nextBodyId);
             applyDynamicState();
             applyActiveKeyboardFont();
         } catch (Throwable t) {
-            Log.e("GboardStudio", "hotSwitchLayout reload failed", t);
+            recordError("hotSwitchLayout", t);
         }
     }
 
@@ -905,8 +907,7 @@ public final class StudioKeyboardController {
             return;
         }
         String append = payload.substring(colon + 1);
-        InputMethodService ims = resolveInputMethodService(ctx, kb);
-        InputConnection ic = ims != null ? ims.getCurrentInputConnection() : null;
+        InputConnection ic = resolveCurrentInputConnection(ctx, kb);
         if (ic != null) {
             try {
                 ic.beginBatchEdit();
@@ -967,7 +968,10 @@ public final class StudioKeyboardController {
     }
 
     private void installRuntimeKeyboardDef(CompiledRuntime nextRuntime, int keepIntactViewId) {
-        if (activeKeyboardDef != null && activeKeyboardDef.q != null && nextRuntime != null && nextRuntime.keyboardDef != null && nextRuntime.keyboardDef.q != null) {
+        if (activeKeyboardDef != null && activeKeyboardDef != templateKeyboardDef
+                && activeKeyboardDef.q != null
+                && (templateKeyboardDef == null || activeKeyboardDef.q != templateKeyboardDef.q)
+                && nextRuntime != null && nextRuntime.keyboardDef != null && nextRuntime.keyboardDef.q != null) {
             int defViewId = resolveDefaultBodyViewId(kb, tokens, null);
             for (KeyboardViewDef nv : nextRuntime.keyboardDef.q) {
                 if (nv == null || !GboardBridge.isBodyViewDef(nv)) continue;
@@ -1011,33 +1015,46 @@ public final class StudioKeyboardController {
 
     public static String readLiveTextBeforeCursor(Context keyboardCtx, Object delegate) {
         try {
-            WeakReference<InputMethodService> ref = sCachedIms;
-            InputMethodService cached = ref != null ? ref.get() : null;
-            if (cached != null) {
-                InputConnection cic = cached.getCurrentInputConnection();
-                if (cic != null) {
-                    CharSequence cs = cic.getTextBeforeCursor(64, 0);
-                    return cs != null ? cs.toString() : null;
-                }
-                sCachedIms = null;
-            }
-            InputMethodService ims = resolveInputMethodService(keyboardCtx, delegate);
-            if (ims != null) {
-                InputConnection ic = ims.getCurrentInputConnection();
-                if (ic != null) {
-                    CharSequence cs = ic.getTextBeforeCursor(64, 0);
-                    return cs != null ? cs.toString() : null;
-                }
+            InputConnection ic = resolveCurrentInputConnection(keyboardCtx, delegate);
+            if (ic != null) {
+                CharSequence cs = ic.getTextBeforeCursor(64, 0);
+                return cs != null ? cs.toString() : null;
             }
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static InputConnection resolveCurrentInputConnection(Context keyboardCtx, Object delegate) {
+        WeakReference<InputMethodService> ref = sCachedIms;
+        InputMethodService cached = ref != null ? ref.get() : null;
+        if (cached != null) {
+            InputConnection cic = cached.getCurrentInputConnection();
+            if (cic != null) {
+                return cic;
+            }
+            sCachedIms = null;
+        }
+        InputMethodService ims = resolveInputMethodService(keyboardCtx, delegate);
+        return ims != null ? ims.getCurrentInputConnection() : null;
     }
 
     private static InputMethodService resolveInputMethodService(Context keyboardCtx, Object delegate) {
         InputMethodService found = unwrapImsContext(keyboardCtx);
         if (found == null && delegate != null) {
             Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-            found = scanForIms(delegate, 0, visited);
+            if (delegate instanceof com.google.android.libraries.inputmethod.keyboard.impl.AbstractKeyboard) {
+                try {
+                    Field f = com.google.android.libraries.inputmethod.keyboard.impl.AbstractKeyboard.class.getDeclaredField("A");
+                    f.setAccessible(true);
+                    Object kbDelegate = f.get(delegate);
+                    if (kbDelegate != null) {
+                        found = scanForIms(kbDelegate, 0, visited);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (found == null) {
+                found = scanForIms(delegate, 0, visited);
+            }
         }
         if (found != null) {
             sCachedIms = new WeakReference<>(found);
@@ -1100,7 +1117,7 @@ public final class StudioKeyboardController {
 
     private String trimContext(String raw) {
         if (raw == null) return "";
-        if (compiled != null && compiled.ruleEngine != null) {
+        if (compiled != null && compiled.ruleEngine != null && !isComposingCjkLayout()) {
             int start = 0;
             boolean resetSpace = compiled.ruleEngine.isResetOnSpace();
             boolean resetEnter = compiled.ruleEngine.isResetOnEnter();

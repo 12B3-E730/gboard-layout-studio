@@ -92,6 +92,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         String mode = "";
         String suffix = "";
         List<String> suffixes = new ArrayList<>();
+        String suffixRegex = "";
         String press = "";
         String label = "";
         String shiftPress = "";
@@ -101,6 +102,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         List<String> shiftPopups = new ArrayList<>();
         List<String> shiftPopupLabels = new ArrayList<>();
         boolean autoCase = true;
+        boolean replacePrefix = false;
         int priority = 0;
 
         List<String> effectiveSuffixes() {
@@ -127,6 +129,11 @@ public final class KeyInspectorSheet extends LinearLayout {
 
     private final FrameLayout headerKeyTile;
     private final TextView headerTitle;
+    private final View prevKeyBtn;
+    private final View nextKeyBtn;
+    private final View moveKeyBtn;
+    private final View dupKeyBtn;
+    private final View delKeyBtn;
     private final FrameLayout expandBtnHolder;
     private final LinearLayout tabStrip;
     private final ScrollView tabScroll;
@@ -160,26 +167,46 @@ public final class KeyInspectorSheet extends LinearLayout {
         headerTitle.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hdrRow.addView(headerTitle);
 
-        hdrRow.addView(theme.iconButton(ctx, "arrow_left", "<", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
-            @Override public void onClick(View v) { listener.onNavigateKey(-1); }
-        }));
-        hdrRow.addView(theme.iconButton(ctx, "arrow_right", ">", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
-            @Override public void onClick(View v) { listener.onNavigateKey(1); }
-        }));
+        prevKeyBtn = theme.iconButton(ctx, "arrow_left", "<", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
+                listener.onNavigateKey(-1);
+            }
+        });
+        hdrRow.addView(prevKeyBtn);
+        nextKeyBtn = theme.iconButton(ctx, "arrow_right", ">", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
+                listener.onNavigateKey(1);
+            }
+        });
+        hdrRow.addView(nextKeyBtn);
 
         TextView mvChip = theme.actionChip(ctx, "tune", "Move", false, new OnClickListener() {
-            @Override public void onClick(View v) { showReorderDialog(); }
+            @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
+                showReorderDialog();
+            }
         });
         mvChip.setTextSize(11f);
         mvChip.setPadding(theme.dp(8), theme.dp(6), theme.dp(8), theme.dp(6));
-        hdrRow.addView(mvChip);
+        moveKeyBtn = mvChip;
+        hdrRow.addView(moveKeyBtn);
 
-        hdrRow.addView(theme.iconButton(ctx, "copy", "Dup", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
-            @Override public void onClick(View v) { listener.onDuplicateCurrentKey(); }
-        }));
-        hdrRow.addView(theme.iconButton(ctx, "delete", "Del", 28, theme.errorBg, theme.errorText, theme.border, new OnClickListener() {
-            @Override public void onClick(View v) { listener.onDeleteCurrentKey(); }
-        }));
+        dupKeyBtn = theme.iconButton(ctx, "copy", "Dup", 28, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
+                listener.onDuplicateCurrentKey();
+            }
+        });
+        hdrRow.addView(dupKeyBtn);
+        delKeyBtn = theme.iconButton(ctx, "delete", "Del", 28, theme.errorBg, theme.errorText, theme.border, new OnClickListener() {
+            @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
+                listener.onDeleteCurrentKey();
+            }
+        });
+        hdrRow.addView(delKeyBtn);
 
         expandBtnHolder = new FrameLayout(ctx);
         hdrRow.addView(expandBtnHolder);
@@ -241,7 +268,18 @@ public final class KeyInspectorSheet extends LinearLayout {
         renderInspector();
     }
 
+    private void setHeaderActionsEnabled(boolean enabled) {
+        float a = enabled ? 1f : 0.45f;
+        for (View v : new View[] {prevKeyBtn, nextKeyBtn, moveKeyBtn, dupKeyBtn, delKeyBtn}) {
+            if (v != null) {
+                v.setEnabled(enabled);
+                v.setAlpha(a);
+            }
+        }
+    }
+
     private void renderHeaderTile() {
+        if (currentKey == null) return;
         Context ctx = getContext();
         headerKeyTile.removeAllViews();
         if (currentKey.spacer) {
@@ -279,21 +317,39 @@ public final class KeyInspectorSheet extends LinearLayout {
     }
 
     private void renderInspector() {
-        if (currentKey == null) return;
+        if (currentKey == null) {
+            isBinding = true;
+            try {
+                headerTitle.setText("No key selected");
+                headerKeyTile.removeAllViews();
+                headerKeyTile.setBackground(theme.roundRect(theme.bgSurfaceAlt, 8f, theme.border, 0.7f));
+                tabStrip.removeAllViews();
+                tabContent.removeAllViews();
+                tabContent.addView(theme.label(getContext(), "Select a key on the canvas to inspect or edit it.", 12.5f, false, theme.textSecondary));
+                setHeaderActionsEnabled(false);
+            } finally {
+                isBinding = false;
+            }
+            return;
+        }
         isBinding = true;
-        String desc;
-        if (currentKey.spacer) desc = "Spacer";
-        else if (currentKey.special != null) desc = currentKey.special;
-        else desc = currentKey.charVal != null && !currentKey.charVal.isEmpty() ? ("'" + currentKey.charVal + "'") : "(empty)";
-        headerTitle.setText("R" + (curRow + 1) + ":C" + (curCol + 1) + " • " + desc);
-        renderHeaderTile();
-        renderTabs();
-        tabContent.removeAllViews();
-        if (activeTab == 0) renderBasicTab();
-        else if (activeTab == 1) renderLayersTab();
-        else if (activeTab == 2) renderPopupsAndGesturesTab();
-        else renderDynamicTab();
-        isBinding = false;
+        try {
+            setHeaderActionsEnabled(true);
+            String desc;
+            if (currentKey.spacer) desc = "Spacer";
+            else if (currentKey.special != null) desc = currentKey.special;
+            else desc = currentKey.charVal != null && !currentKey.charVal.isEmpty() ? ("'" + currentKey.charVal + "'") : "(empty)";
+            headerTitle.setText("R" + (curRow + 1) + ":C" + (curCol + 1) + " • " + desc);
+            renderHeaderTile();
+            renderTabs();
+            tabContent.removeAllViews();
+            if (activeTab == 0) renderBasicTab();
+            else if (activeTab == 1) renderLayersTab();
+            else if (activeTab == 2) renderPopupsAndGesturesTab();
+            else renderDynamicTab();
+        } finally {
+            isBinding = false;
+        }
     }
 
     private void renderTabs() {
@@ -341,6 +397,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         TextView charChip = theme.pillButton(ctx, "Character", isChar);
         charChip.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
                 if (currentKey.spacer || currentKey.special != null) {
                     currentKey.spacer = false;
                     currentKey.special = null;
@@ -362,6 +419,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         TextView spaceChip = theme.pillButton(ctx, "Spacer", currentKey.spacer);
         spaceChip.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
                 currentKey.spacer = !currentKey.spacer;
                 if (currentKey.spacer) {
                     currentKey.special = null;
@@ -480,14 +538,14 @@ public final class KeyInspectorSheet extends LinearLayout {
         mtRow.setGravity(Gravity.CENTER_VERTICAL);
         mtRow.setPadding(0, theme.dp(4), 0, theme.dp(4));
         mtRow.addView(theme.label(ctx, "Multi-Touch: ", 12f, false, theme.textSecondary));
-        Object mtRaw = currentKey.extraFields.get("multi_touch");
-        String mtCur = mtRaw == null ? "auto" : String.valueOf(mtRaw).toLowerCase(Locale.ROOT);
+        String mtCur = currentKey.multiTouch == null ? "auto" : (currentKey.multiTouch ? "true" : "false");
         for (final String opt : new String[] {"auto", "true", "false"}) {
             TextView ch = theme.pillButton(ctx, opt, mtCur.equals(opt));
             ch.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
-                    if ("auto".equals(opt)) currentKey.extraFields.remove("multi_touch");
-                    else currentKey.extraFields.put("multi_touch", "true".equals(opt));
+                    if (isBinding || currentKey == null) return;
+                    if ("auto".equals(opt)) currentKey.multiTouch = null;
+                    else currentKey.multiTouch = Boolean.valueOf("true".equals(opt));
                     notifyChange("Edit multi_touch");
                     renderInspector();
                 }
@@ -543,7 +601,8 @@ public final class KeyInspectorSheet extends LinearLayout {
 
         advBody.addView(dataBox, dtlp);
         boolean hasAdv = currentKey.keycode != null || currentKey.intention != null || currentKey.data != null
-            || currentKey.icon != null || currentKey.studioAction != null || !currentKey.extraFields.isEmpty();
+            || currentKey.icon != null || currentKey.studioAction != null
+            || currentKey.multiTouch != null || !currentKey.extraFields.isEmpty();
         tabContent.addView(theme.collapsibleCard(ctx, "Action, Data, Icon & Advanced",
             hasAdv ? "Customized attributes present" : "Keycode, Data, Icon, Multi-Touch, Alpha",
             hasAdv, advBody));
@@ -576,6 +635,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             TextView p = theme.pillButton(ctx, opt[1], curUp.equals(opt[0]));
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
                     if ("inherit".equals(opt[0])) currentKey.uppercasePopup = null;
                     else currentKey.uppercasePopup = "on".equals(opt[0]);
                     notifyChange("Set uppercase_popup=" + opt[0]);
@@ -710,6 +770,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         TextView fOff = theme.pillButton(ctx, "Off", !currentKey.flickPopup);
         fOff.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
                 currentKey.flickPopup = false;
                 notifyChange("Disable 5-way flick popup");
                 renderInspector();
@@ -718,6 +779,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         TextView fOn = theme.pillButton(ctx, "Cross Popup", currentKey.flickPopup);
         fOn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
+                if (isBinding || currentKey == null) return;
                 currentKey.flickPopup = true;
                 if (currentKey.popupTiming == null || currentKey.popupTiming.isEmpty()) {
                     currentKey.popupTiming = "ON_TOUCH";
@@ -746,6 +808,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             TextView p = theme.pillButton(ctx, opt[1], curSens.equalsIgnoreCase(opt[0]));
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.slideSensitivity = opt[0].isEmpty() ? null : opt[0];
                     notifyChange("Set slide_sensitivity");
                     renderInspector();
@@ -770,6 +833,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             TextView p = theme.pillButton(ctx, opt[1], curPt.equalsIgnoreCase(opt[0]));
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.popupTiming = opt[0].isEmpty() ? null : opt[0];
                     notifyChange("Set popup_timing");
                     renderInspector();
@@ -785,6 +849,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             TextView p = theme.pillButton(ctx, opt[1], curMt.equals(opt[0]));
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.multiTouch = opt[0].isEmpty() ? null : Boolean.valueOf("true".equals(opt[0]));
                     notifyChange("Set multi_touch");
                     renderInspector();
@@ -822,7 +887,9 @@ public final class KeyInspectorSheet extends LinearLayout {
         LinearLayout c2 = new LinearLayout(ctx);
         c2.setOrientation(VERTICAL);
         String pIntVal = "";
-        if (currentKey.popupIntention instanceof JSONArray) {
+        if (currentKey.popupIntention instanceof List) {
+            pIntVal = join(", ", (List<?>) currentKey.popupIntention);
+        } else if (currentKey.popupIntention instanceof JSONArray) {
             pIntVal = join(", ", jsonArrToList((JSONArray) currentKey.popupIntention));
         } else if (currentKey.popupIntention != null) {
             pIntVal = String.valueOf(currentKey.popupIntention);
@@ -832,7 +899,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                 String t = v != null ? v.trim() : "";
                 if (t.isEmpty()) currentKey.popupIntention = null;
                 else if (t.contains(",")) {
-                    currentKey.popupIntention = new JSONArray(splitList(t));
+                    currentKey.popupIntention = splitList(t);
                 } else {
                     currentKey.popupIntention = t;
                 }
@@ -974,6 +1041,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             TextView p = theme.pillButton(ctx, opt[1], curHl.equals(opt[0]));
             p.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
                     if ("auto".equals(opt[0])) currentKey.dynamicHighlight = null;
                     else currentKey.dynamicHighlight = "on".equals(opt[0]);
                     notifyChange("Set dynamic_highlight=" + opt[0]);
@@ -1025,9 +1093,11 @@ public final class KeyInspectorSheet extends LinearLayout {
                 final List<String> sfxList = !ref.suffixes.isEmpty()
                     ? ref.suffixes
                     : (!ref.suffix.isEmpty() ? java.util.Collections.singletonList(ref.suffix) : java.util.Collections.<String>emptyList());
-                String trigPrev = StudioDynamicBuilder.formatSuffixPreview(sfxList, 3);
+                String trigPrev = !sfxList.isEmpty()
+                    ? StudioDynamicBuilder.formatSuffixPreview(sfxList, 3)
+                    : (!ref.suffixRegex.isEmpty() ? ("/" + ref.suffixRegex + "/") : "");
                 String fx = ref.matchingTarget != null ? ref.matchingTarget.displayEffect() : "-";
-                boolean grouped = sfxList.size() > 1 || ref.totalTargets > 1;
+                boolean grouped = sfxList.size() > 1 || ref.totalTargets > 1 || !ref.suffixRegex.isEmpty();
                 it.isGrouped = grouped;
                 it.hasAa = ref.autoCase || (ref.matchingTarget != null && !ref.matchingTarget.shiftPress.isEmpty());
                 if (grouped) {
@@ -1059,7 +1129,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                                 });
                         }
                     };
-                    it.onTap = new Runnable() {
+                    it.onTap = !ref.suffixRegex.isEmpty() ? it.onEdit : new Runnable() {
                         @Override public void run() {
                             final String curOut = ref.matchingTarget != null
                                 ? nonEmpty(ref.matchingTarget.press, ref.matchingTarget.label) : "";
@@ -1067,10 +1137,12 @@ public final class KeyInspectorSheet extends LinearLayout {
                                 ctx, theme, ref.mode, sfxList, curOut, ref.autoCase,
                                 new StudioDynamicBuilder.QuickPopoverCallback() {
                                     @Override public void onSave(String newMode, List<String> newTrigs, String newOut, boolean newAc) {
+                                        if (isBinding || currentKey == null || parentSpec == null || parentSpec.dynamicRules == null) return;
                                         try {
                                             JSONArray arr = parentSpec.dynamicRules.optJSONArray("rules");
                                             JSONObject ro = arr != null ? arr.optJSONObject(ref.ruleIndex) : null;
                                             if (ro != null) {
+                                                boolean prevAc = ro.optBoolean("auto_case", false);
                                                 StudioDynamicBuilder.writeRuleMode(ro, newMode);
                                                 StudioDynamicBuilder.writeRuleSuffixes(ro, newTrigs);
                                                 if (newAc) ro.put("auto_case", true);
@@ -1078,14 +1150,21 @@ public final class KeyInspectorSheet extends LinearLayout {
                                                 List<StudioDynamicBuilder.DynTarget> tgts = StudioDynamicBuilder.parseRuleTargets(ro);
                                                 for (StudioDynamicBuilder.DynTarget t : tgts) {
                                                     if (StudioDynamicBuilder.targetMatchesKey(parentSpec, t, currentKey, curRow, curCol)) {
+                                                        String prevPress = t.press;
                                                         t.press = newOut;
-                                                        t.label = newOut;
+                                                        if (t.label.isEmpty() || t.label.equals(prevPress)) {
+                                                            t.label = newOut;
+                                                        }
                                                         if (newAc) {
                                                             String up = StudioTextUtils.smartUpper(newOut);
                                                             if (!up.equals(newOut)) {
                                                                 t.shiftPress = up;
                                                                 t.shiftLabel = up;
                                                             }
+                                                        } else if (prevAc) {
+                                                            String prevUp = StudioTextUtils.smartUpper(prevPress);
+                                                            if (t.shiftPress.equals(prevUp)) t.shiftPress = "";
+                                                            if (t.shiftLabel.equals(prevUp)) t.shiftLabel = "";
                                                         }
                                                     }
                                                 }
@@ -1143,8 +1222,10 @@ public final class KeyInspectorSheet extends LinearLayout {
                 final int idx = i;
                 final InlineDynEntry e = entries.get(i);
                 final List<String> sfxList = e.effectiveSuffixes();
-                String trigPrev = StudioDynamicBuilder.formatSuffixPreview(sfxList, 3);
-                boolean grouped = sfxList.size() > 1 || !e.popups.isEmpty() || !e.shiftPopups.isEmpty();
+                String trigPrev = !sfxList.isEmpty()
+                    ? StudioDynamicBuilder.formatSuffixPreview(sfxList, 3)
+                    : (!e.suffixRegex.isEmpty() ? ("/" + e.suffixRegex + "/") : "");
+                boolean grouped = sfxList.size() > 1 || !e.popups.isEmpty() || !e.shiftPopups.isEmpty() || !e.suffixRegex.isEmpty();
 
                 StudioDynamicBuilder.RuleDisplayItem it = new StudioDynamicBuilder.RuleDisplayItem();
                 it.isGrouped = grouped;
@@ -1169,21 +1250,39 @@ public final class KeyInspectorSheet extends LinearLayout {
                 it.onEdit = new Runnable() {
                     @Override public void run() { showEditDynEntryDialog(e, idx); }
                 };
-                it.onTap = new Runnable() {
+                it.onTap = !e.suffixRegex.isEmpty() ? it.onEdit : new Runnable() {
                     @Override public void run() {
                         StudioDynamicBuilder.showQuickInlineRulePopover(
                             ctx, theme, e.mode, sfxList, nonEmpty(e.press, e.label), e.autoCase,
                             new StudioDynamicBuilder.QuickPopoverCallback() {
                                 @Override public void onSave(String newMode, List<String> newTrigs, String newOut, boolean newAc) {
+                                    if (isBinding || currentKey == null) return;
                                     List<InlineDynEntry> all = parseInlineDynamicEntries(currentKey.dynamicSpec);
                                     if (idx < all.size()) {
                                         InlineDynEntry ne = all.get(idx);
+                                        String prevPress = ne.press;
+                                        boolean prevAc = ne.autoCase;
                                         ne.mode = newMode;
                                         ne.suffixes = new ArrayList<>(newTrigs);
                                         ne.suffix = newTrigs.size() == 1 ? newTrigs.get(0) : "";
                                         ne.press = newOut;
-                                        ne.label = newOut;
+                                        if (ne.label.isEmpty() || ne.label.equals(prevPress)) {
+                                            ne.label = newOut;
+                                        }
                                         ne.autoCase = newAc;
+                                        if (newAc) {
+                                            String up = StudioTextUtils.smartUpper(newOut);
+                                            if (!up.equals(newOut) && (ne.shiftPress.isEmpty() || ne.shiftPress.equals(StudioTextUtils.smartUpper(prevPress)))) {
+                                                ne.shiftPress = up;
+                                                if (ne.shiftLabel.isEmpty() || ne.shiftLabel.equals(StudioTextUtils.smartUpper(prevPress))) {
+                                                    ne.shiftLabel = up;
+                                                }
+                                            }
+                                        } else if (prevAc) {
+                                            String prevUp = StudioTextUtils.smartUpper(prevPress);
+                                            if (ne.shiftPress.equals(prevUp)) ne.shiftPress = "";
+                                            if (ne.shiftLabel.equals(prevUp)) ne.shiftLabel = "";
+                                        }
                                         currentKey.dynamicSpec = serializeInlineDynamicEntries(all);
                                         notifyChange("Quick edit inline dynamic rule");
                                         renderInspector();
@@ -1202,6 +1301,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                 };
                 it.onCopy = new Runnable() {
                     @Override public void run() {
+                        if (isBinding || currentKey == null) return;
                         List<InlineDynEntry> all = parseInlineDynamicEntries(currentKey.dynamicSpec);
                         if (idx < all.size()) {
                             all.add(idx + 1, all.get(idx));
@@ -1213,6 +1313,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                 };
                 it.onDelete = new Runnable() {
                     @Override public void run() {
+                        if (isBinding || currentKey == null) return;
                         List<InlineDynEntry> all = parseInlineDynamicEntries(currentKey.dynamicSpec);
                         if (idx < all.size()) all.remove(idx);
                         currentKey.dynamicSpec = serializeInlineDynamicEntries(all);
@@ -1317,6 +1418,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         theme.dialog(ctx, "Select Special Key Type")
             .setAdapter(adapter, new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface dialog, int which) {
+                    if (isBinding || currentKey == null) return;
                     if (which == 0) {
                         currentKey.special = null;
                     } else {
@@ -1341,6 +1443,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         theme.dialog(ctx, "Select Keycode")
             .setItems(codes.toArray(new String[0]), new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface dialog, int which) {
+                    if (isBinding || currentKey == null) return;
                     if (which == 0) {
                         currentKey.keycode = null;
                         notifyChange("Clear keycode");
@@ -1351,6 +1454,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                             .setView(et)
                             .setPositiveButton("Set", new DialogInterface.OnClickListener() {
                                 @Override public void onClick(DialogInterface d, int w) {
+                                    if (isBinding || currentKey == null) return;
                                     currentKey.keycode = emptyToNull(et.getText().toString().trim());
                                     notifyChange("Set custom keycode");
                                     renderInspector();
@@ -1370,6 +1474,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         theme.dialog(getContext(), "Select Action Intention")
             .setItems(opts, new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int which) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.intention = (which == 0) ? null : opts[which];
                     notifyChange("Set intention");
                     renderInspector();
@@ -1402,12 +1507,14 @@ public final class KeyInspectorSheet extends LinearLayout {
         theme.dialog(ctx, "Select Gboard Native Icon")
             .setAdapter(adapter, new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int which) {
+                    if (isBinding || currentKey == null) return;
                     if (which == UI_ICON_CATALOG.length) {
                         final EditText et = theme.editText(ctx, "@drawable/...", nonEmpty(currentKey.icon, ""), true);
                         theme.dialog(ctx, "Custom Icon Resource")
                             .setView(et)
                             .setPositiveButton("Set", new DialogInterface.OnClickListener() {
                                 @Override public void onClick(DialogInterface dlg, int w) {
+                                    if (isBinding || currentKey == null) return;
                                     currentKey.icon = emptyToNull(et.getText().toString().trim());
                                     notifyChange("Set custom key icon");
                                     renderInspector();
@@ -1468,6 +1575,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         theme.dialog(ctx, "Gboard Studio Key Trigger")
             .setItems(acts, new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int which) {
+                    if (isBinding || currentKey == null) return;
                     if (which == 0) {
                         currentKey.studioAction = null;
                         notifyChange("Clear studio_action");
@@ -1478,6 +1586,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                             .setView(et)
                             .setPositiveButton("Set", new DialogInterface.OnClickListener() {
                                 @Override public void onClick(DialogInterface dlg, int w) {
+                                    if (isBinding || currentKey == null) return;
                                     currentKey.studioAction = emptyToNull(et.getText().toString().trim());
                                     if (currentKey.label == null) currentKey.label = "Switch";
                                     notifyChange("Set studio switch action");
@@ -1530,25 +1639,31 @@ public final class KeyInspectorSheet extends LinearLayout {
             .setView(theme.wrapScroll(ctx, box))
             .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     String val = et.getText() != null ? et.getText().toString() : "";
                     String lbl = etLbl.getText() != null ? etLbl.getText().toString().trim() : "";
                     String kc = etKc.getText() != null ? etKc.getText().toString().trim() : "";
                     String intent = etInt.getText() != null ? etInt.getText().toString().trim() : "";
-                    if (val.isEmpty()) currentKey.gestures.remove(prop);
-                    else currentKey.gestures.put(prop, val);
-                    GestureMeta prev = currentKey.gestureMeta.get(prop);
-                    String prevPop = prev != null ? prev.popupLayout : null;
-                    GestureMeta updated = new GestureMeta(
-                        emptyToNull(kc), emptyToNull(intent), emptyToNull(lbl), prevPop
-                    );
-                    if (updated.isEmpty()) currentKey.gestureMeta.remove(prop);
-                    else currentKey.gestureMeta.put(prop, updated);
+                    if (val.isEmpty()) {
+                        currentKey.gestures.remove(prop);
+                        currentKey.gestureMeta.remove(prop);
+                    } else {
+                        currentKey.gestures.put(prop, val);
+                        GestureMeta prev = currentKey.gestureMeta.get(prop);
+                        String prevPop = prev != null ? prev.popupLayout : null;
+                        GestureMeta updated = new GestureMeta(
+                            emptyToNull(kc), emptyToNull(intent), emptyToNull(lbl), prevPop
+                        );
+                        if (updated.isEmpty()) currentKey.gestureMeta.remove(prop);
+                        else currentKey.gestureMeta.put(prop, updated);
+                    }
                     notifyChange("Edit gesture " + prop);
                     renderInspector();
                 }
             })
             .setNeutralButton("Clear", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.gestures.remove(prop);
                     currentKey.gestureMeta.remove(prop);
                     notifyChange("Clear gesture " + prop);
@@ -1655,17 +1770,24 @@ public final class KeyInspectorSheet extends LinearLayout {
             .setView(theme.wrapScroll(ctx, box))
             .setPositiveButton("Apply", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.flickCenterLabel = emptyToNull(etC.getText().toString().trim());
                     applyFlickDirQuick("slide_left", etL.getText().toString());
                     applyFlickDirQuick("slide_up", etU.getText().toString());
                     applyFlickDirQuick("slide_right", etR.getText().toString());
                     applyFlickDirQuick("slide_down", etD.getText().toString());
-                    currentKey.flickPopup = true;
-                    if (currentKey.popupTiming == null || currentKey.popupTiming.isEmpty()) {
-                        currentKey.popupTiming = "ON_TOUCH";
-                    }
-                    if (currentKey.multiTouch == null) {
-                        currentKey.multiTouch = Boolean.FALSE;
+                    boolean hasAnyFlick = !nonEmpty(currentKey.gestures.get("slide_left"), "").isEmpty()
+                        || !nonEmpty(currentKey.gestures.get("slide_up"), "").isEmpty()
+                        || !nonEmpty(currentKey.gestures.get("slide_right"), "").isEmpty()
+                        || !nonEmpty(currentKey.gestures.get("slide_down"), "").isEmpty();
+                    currentKey.flickPopup = hasAnyFlick;
+                    if (hasAnyFlick) {
+                        if (currentKey.popupTiming == null || currentKey.popupTiming.isEmpty()) {
+                            currentKey.popupTiming = "ON_TOUCH";
+                        }
+                        if (currentKey.multiTouch == null) {
+                            currentKey.multiTouch = Boolean.FALSE;
+                        }
                     }
                     notifyChange("Configure 5-way flick key");
                     renderInspector();
@@ -1673,6 +1795,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             })
             .setNeutralButton("Clear Cross", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.flickPopup = false;
                     currentKey.flickCenterLabel = null;
                     for (String p : new String[] {"slide_left", "slide_up", "slide_right", "slide_down"}) {
@@ -1690,6 +1813,7 @@ public final class KeyInspectorSheet extends LinearLayout {
     private void applyFlickDirQuick(String prop, String val) {
         if (val == null || val.isEmpty()) {
             currentKey.gestures.remove(prop);
+            currentKey.gestureMeta.remove(prop);
         } else {
             currentKey.gestures.put(prop, val);
         }
@@ -1733,12 +1857,21 @@ public final class KeyInspectorSheet extends LinearLayout {
         final EditText etPop = addInputInBox(box, "popup (comma-separated tokens)", cur.popup != null ? join(", ", cur.popup) : "");
         final EditText etPlb = addInputInBox(box, "popup_labels (comma-separated)", cur.popupLabels != null ? join(", ", cur.popupLabels) : "");
         final EditText etPkc = addInputInBox(box, "popup_keycode", nonEmpty(cur.popupKeycode, ""));
-        final EditText etPin = addInputInBox(box, "popup_intention", cur.popupIntention != null ? String.valueOf(cur.popupIntention) : "");
+        String stPIntVal = "";
+        if (cur.popupIntention instanceof List) {
+            stPIntVal = join(", ", (List<?>) cur.popupIntention);
+        } else if (cur.popupIntention instanceof JSONArray) {
+            stPIntVal = join(", ", jsonArrToList((JSONArray) cur.popupIntention));
+        } else if (cur.popupIntention != null) {
+            stPIntVal = String.valueOf(cur.popupIntention);
+        }
+        final EditText etPin = addInputInBox(box, "popup_intention", stPIntVal);
 
         theme.dialog(ctx, "states." + stateName)
             .setView(theme.wrapScroll(ctx, box))
             .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     StateLayerSpec ns = new StateLayerSpec();
                     ns.charVal = emptyToNull(etCh.getText().toString().trim());
                     ns.label = emptyToNull(etLb.getText().toString().trim());
@@ -1749,7 +1882,10 @@ public final class KeyInspectorSheet extends LinearLayout {
                     String plRaw = etPlb.getText().toString().trim();
                     if (!plRaw.isEmpty()) ns.popupLabels = splitList(plRaw);
                     ns.popupKeycode = emptyToNull(etPkc.getText().toString().trim());
-                    ns.popupIntention = emptyToNull(etPin.getText().toString().trim());
+                    String pinRaw = etPin.getText() != null ? etPin.getText().toString().trim() : "";
+                    if (pinRaw.isEmpty()) ns.popupIntention = null;
+                    else if (pinRaw.contains(",")) ns.popupIntention = splitList(pinRaw);
+                    else ns.popupIntention = pinRaw;
                     currentKey.states.put(stateName, ns);
                     notifyChange("Edit states." + stateName);
                     renderInspector();
@@ -1757,6 +1893,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             })
             .setNeutralButton("Remove", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     currentKey.states.remove(stateName);
                     notifyChange("Remove states." + stateName);
                     renderInspector();
@@ -1907,6 +2044,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         box.setPadding(theme.dp(14), theme.dp(8), theme.dp(14), theme.dp(8));
         final EditText etMode = addInputInBox(box, "When Mode (optional, e.g. alt)", entry.mode);
         final EditText etAfter = addInputInBox(box, "After Trigger(s) (comma-separated for group)", join(", ", entry.effectiveSuffixes()));
+        final EditText etRegex = addInputInBox(box, "Suffix Regex (optional, e.g. ([aei])o$)", entry.suffixRegex);
         final EditText etPress = addInputInBox(box, "Base Output (set / press)", entry.press);
         final EditText etLbl = addInputInBox(box, "Base Label Override", entry.label);
         final EditText etShPress = addInputInBox(box, "Shift Output (shift)", entry.shiftPress);
@@ -1926,10 +2064,12 @@ public final class KeyInspectorSheet extends LinearLayout {
             .setView(theme.wrapScroll(ctx, box))
             .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     InlineDynEntry ne = new InlineDynEntry();
                     ne.mode = etMode.getText().toString().trim();
                     ne.suffixes = StudioDynamicBuilder.parseTriggerGroupText(etAfter.getText().toString());
                     ne.suffix = ne.suffixes.size() == 1 ? ne.suffixes.get(0) : "";
+                    ne.suffixRegex = etRegex.getText() != null ? etRegex.getText().toString() : "";
                     ne.press = etPress.getText().toString();
                     ne.label = etLbl.getText().toString();
                     ne.shiftPress = etShPress.getText().toString();
@@ -1939,6 +2079,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                     ne.shiftPopups = splitList(etShPop.getText().toString());
                     ne.shiftPopupLabels = splitList(etShPlbl.getText().toString());
                     ne.autoCase = cbAc.isChecked();
+                    ne.replacePrefix = entry.replacePrefix;
                     try { ne.priority = Integer.parseInt(etPri.getText().toString().trim()); }
                     catch (NumberFormatException ignored) { ne.priority = 0; }
 
@@ -1954,6 +2095,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         if (editIdx >= 0) {
             b.setNeutralButton("Delete", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     List<InlineDynEntry> all = parseInlineDynamicEntries(currentKey.dynamicSpec);
                     if (editIdx < all.size()) all.remove(editIdx);
                     currentKey.dynamicSpec = serializeInlineDynamicEntries(all);
@@ -1977,6 +2119,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             .setView(et)
             .setPositiveButton("Save", new DialogInterface.OnClickListener() {
                 @Override public void onClick(DialogInterface d, int w) {
+                    if (isBinding || currentKey == null) return;
                     Map<String, String> out = new LinkedHashMap<>();
                     for (String line : et.getText().toString().split("\\r?\\n")) {
                         int eq = line.indexOf('=');
@@ -2039,6 +2182,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                                         InlineDynEntry e = entryFromValue(ro, m, "", mAc, mPri);
                                         if (e != null) {
                                             e.suffixes = StudioDynamicBuilder.readRuleSuffixes(ro);
+                                            e.suffixRegex = StudioDynamicBuilder.readRuleSuffixRegex(ro);
                                             e.suffix = e.suffixes.size() == 1 ? e.suffixes.get(0) : "";
                                             out.add(e);
                                         }
@@ -2060,6 +2204,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                         InlineDynEntry e = entryFromValue(ro, StudioDynamicBuilder.readRuleMode(ro), "", defAc, defPri);
                         if (e != null) {
                             e.suffixes = StudioDynamicBuilder.readRuleSuffixes(ro);
+                            e.suffixRegex = StudioDynamicBuilder.readRuleSuffixRegex(ro);
                             e.suffix = e.suffixes.size() == 1 ? e.suffixes.get(0) : "";
                             out.add(e);
                         }
@@ -2070,6 +2215,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                 InlineDynEntry e = entryFromValue(obj, StudioDynamicBuilder.readRuleMode(obj), "", defAc, defPri);
                 if (e != null) {
                     e.suffixes = StudioDynamicBuilder.readRuleSuffixes(obj);
+                    e.suffixRegex = StudioDynamicBuilder.readRuleSuffixRegex(obj);
                     e.suffix = e.suffixes.size() == 1 ? e.suffixes.get(0) : "";
                     out.add(e);
                 }
@@ -2082,6 +2228,7 @@ public final class KeyInspectorSheet extends LinearLayout {
                     InlineDynEntry e = entryFromValue(ro, StudioDynamicBuilder.readRuleMode(ro), "", ro.optBoolean("auto_case", false), ro.optInt("priority", 0));
                     if (e != null) {
                         e.suffixes = StudioDynamicBuilder.readRuleSuffixes(ro);
+                        e.suffixRegex = StudioDynamicBuilder.readRuleSuffixRegex(ro);
                         e.suffix = e.suffixes.size() == 1 ? e.suffixes.get(0) : "";
                         out.add(e);
                     }
@@ -2113,6 +2260,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             e.shiftPress = o.has("shift_press") ? o.optString("shift_press", "") : (o.has("shift_char") ? o.optString("shift_char", "") : o.optString("shift", ""));
             e.shiftLabel = o.optString("shift_label", "");
             e.autoCase = o.optBoolean("auto_case", defAc);
+            e.replacePrefix = o.optBoolean("replace_prefix", false);
             e.priority = o.optInt("priority", defPri);
             e.popups = jsonArrToList(o.has("popups") ? o.optJSONArray("popups") : o.optJSONArray("popup"));
             e.popupLabels = jsonArrToList(o.optJSONArray("popup_labels"));
@@ -2141,16 +2289,18 @@ public final class KeyInspectorSheet extends LinearLayout {
                 if (!e.shiftPopups.isEmpty()) eo.put("shift_popups", new JSONArray(e.shiftPopups));
                 if (!e.shiftPopupLabels.isEmpty()) eo.put("shift_popup_labels", new JSONArray(e.shiftPopupLabels));
                 if (e.autoCase) eo.put("auto_case", true);
+                if (e.replacePrefix) eo.put("replace_prefix", true);
                 if (e.priority != 0) eo.put("priority", e.priority);
 
                 List<String> sfxList = e.effectiveSuffixes();
-                if (e.mode.isEmpty() && sfxList.size() == 1 && !after.has(sfxList.get(0))) {
+                if (e.mode.isEmpty() && e.suffixRegex.isEmpty() && sfxList.size() == 1 && !after.has(sfxList.get(0))) {
                     after.put(sfxList.get(0), eo);
-                } else if (!e.mode.isEmpty() && sfxList.isEmpty() && !modes.has(e.mode)) {
+                } else if (!e.mode.isEmpty() && e.suffixRegex.isEmpty() && sfxList.isEmpty() && !modes.has(e.mode)) {
                     modes.put(e.mode, eo);
                 } else {
                     if (!e.mode.isEmpty()) eo.put("when_mode", e.mode);
                     StudioDynamicBuilder.writeRuleSuffixes(eo, sfxList);
+                    StudioDynamicBuilder.writeRuleSuffixRegex(eo, e.suffixRegex);
                     extraRules.put(eo);
                 }
             }
@@ -2166,13 +2316,18 @@ public final class KeyInspectorSheet extends LinearLayout {
     // --- Helpers ---
 
     private void applyWeightStr(String v) {
+        if (currentKey == null) return;
         String s = v != null ? v.trim() : "";
         if (s.isEmpty()) {
             currentKey.weight = null;
         } else {
             try {
-                currentKey.weight = Double.parseDouble(s);
-            } catch (NumberFormatException ignored) {}
+                double w = Double.parseDouble(s);
+                if (!Double.isFinite(w) || w <= 0.0) return;
+                currentKey.weight = w;
+            } catch (NumberFormatException ignored) {
+                return;
+            }
         }
         notifyChange("Edit weight");
     }
@@ -2200,7 +2355,7 @@ public final class KeyInspectorSheet extends LinearLayout {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
-                if (isBinding) return;
+                if (isBinding || currentKey == null) return;
                 onChange.set(s != null ? s.toString() : "");
             }
         });
@@ -2209,7 +2364,7 @@ public final class KeyInspectorSheet extends LinearLayout {
     }
 
     private void notifyChange(String reason) {
-        if (!isBinding && listener != null) {
+        if (!isBinding && currentKey != null && listener != null) {
             listener.onKeyMutated(reason);
         }
     }

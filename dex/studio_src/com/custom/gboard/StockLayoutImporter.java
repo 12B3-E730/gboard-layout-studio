@@ -509,7 +509,6 @@ public final class StockLayoutImporter {
                         if (sub != null) {
                             if ("merge".equals(sub.tag)) {
                                 for (LayoutNode ch : sub.children) {
-                                    if (incWeight > 0f && ch.weight <= 1.0f) ch.weight = incWeight;
                                     parent.children.add(ch);
                                 }
                             } else {
@@ -799,7 +798,7 @@ public final class StockLayoutImporter {
             LayoutNode single = null;
             int count = 0;
             for (LayoutNode sc : colV.children) {
-                if ("ImageView".equals(sc.tag)) continue;
+                if (sc.gone || "ImageView".equals(sc.tag)) continue;
                 single = sc;
                 count++;
             }
@@ -808,6 +807,7 @@ public final class StockLayoutImporter {
         if (colV == null || colV.orientation != 1) return null;
         float totH = 0f;
         for (LayoutNode sc : colV.children) {
+            if (sc.gone) continue;
             totH += (sc.weight > 0f ? sc.weight : 1.0f);
         }
         if (totH <= 0f) return null;
@@ -815,16 +815,15 @@ public final class StockLayoutImporter {
         float acc = 0f;
         int matched = 0;
         for (LayoutNode sc : colV.children) {
+            if (sc.gone) continue;
             float vw = sc.weight > 0f ? sc.weight : 1.0f;
-            if (!sc.gone) {
-                List<List<ParsedSlot>> childRows = new ArrayList<>();
-                collectContainerRows(sc, childRows, km);
-                if (!childRows.isEmpty()) {
-                    float subH = vw / childRows.size();
-                    for (int si = 0; si < childRows.size(); si++) {
-                        wRows.add(new WeightedColRow((acc + subH * (si + 0.5)) / totH, childRows.get(si)));
-                        matched++;
-                    }
+            List<List<ParsedSlot>> childRows = new ArrayList<>();
+            collectContainerRows(sc, childRows, km);
+            if (!childRows.isEmpty()) {
+                float subH = vw / childRows.size();
+                for (int si = 0; si < childRows.size(); si++) {
+                    wRows.add(new WeightedColRow((acc + subH * (si + 0.5)) / totH, childRows.get(si)));
+                    matched++;
                 }
             }
             acc += vw;
@@ -952,6 +951,9 @@ public final class StockLayoutImporter {
             if (sc != null && key.weight != null && Math.abs(key.weight - sc.defaultWeight) < 0.05) {
                 key.weight = null;
             }
+            if (pressData != null && !pressData.isEmpty() && (sc == null || !pressData.equals(sc.data))) {
+                key.data = pressData;
+            }
             String[] lbls = GboardBridge.getSoftKeyLabels(baseSk);
             if (lbls != null && lbls.length > 0 && lbls[0] != null && !lbls[0].isEmpty()
                 && (sc == null || !lbls[0].equals(sc.label))
@@ -1063,7 +1065,8 @@ public final class StockLayoutImporter {
                 String natIntent = ("ALPHABET".equalsIgnoreCase(effKc) || "DEAD_KEY".equalsIgnoreCase(effKc))
                     ? "DECODE"
                     : (key.keycode != null && !key.keycode.isEmpty() ? "COMMIT" : defAct[1]);
-                if (!intents[0].equals(natIntent)) {
+                boolean keepPlainCommit = "PLAIN_TEXT".equalsIgnoreCase(key.keycode) && "COMMIT".equalsIgnoreCase(intents[0]);
+                if (!intents[0].equals(natIntent) || keepPlainCommit) {
                     key.intention = intents[0];
                 }
             }
@@ -1079,7 +1082,8 @@ public final class StockLayoutImporter {
             String[] lpData = GboardBridge.getActionDataStrings(lpAct);
             String[] lpLbls = GboardBridge.getActionPopupLabels(lpAct);
             int[] lpKcs = GboardBridge.getActionKeyCodes(lpAct);
-            if (lpData != null && lpData.length > 0) {
+            String[] lpIntents = GboardBridge.getActionIntentions(lpAct);
+            if (hasNonEmptyString(lpData)) {
                 boolean hasCustomLbl = false;
                 List<String> cleanPopLbls = new ArrayList<>();
                 for (int i = 0; i < lpData.length; i++) {
@@ -1098,9 +1102,49 @@ public final class StockLayoutImporter {
                     String pkName = GboardBridge.keyCodeName(lpKcs[0]);
                     if (pkName != null && !pkName.isEmpty()) key.popupKeycode = pkName;
                 }
+                if (lpIntents != null && lpIntents.length > 0) {
+                    String effPopKc = (key.popupKeycode != null && !key.popupKeycode.isEmpty()) ? key.popupKeycode : "PLAIN_TEXT";
+                    String defPopIntent = ("ALPHABET".equalsIgnoreCase(effPopKc)
+                        || "DEAD_KEY".equalsIgnoreCase(effPopKc)
+                        || "ALPHABET_LONG_PRESS".equalsIgnoreCase(effPopKc)) ? "DECODE" : "COMMIT";
+                    List<String> cleanIntents = new ArrayList<>();
+                    boolean hasNonDef = false;
+                    boolean allSame = true;
+                    String firstInt = null;
+                    for (int i = 0; i < lpIntents.length; i++) {
+                        String it = (lpIntents[i] != null && !lpIntents[i].isEmpty())
+                            ? StudioTextUtils.normalizeIntentionToken(lpIntents[i]) : defPopIntent;
+                        cleanIntents.add(it);
+                        if (firstInt == null) firstInt = it;
+                        else if (!firstInt.equals(it)) allSame = false;
+                        if (!it.equals(defPopIntent)) hasNonDef = true;
+                    }
+                    if (hasNonDef && firstInt != null) {
+                        key.popupIntention = allSame ? (Object) firstInt : cleanIntents;
+                    }
+                }
             } else if (lpKcs != null && lpKcs.length > 0 && lpKcs[0] != 0) {
                 String gKc = GboardBridge.keyCodeName(lpKcs[0]);
-                if (gKc != null && !gKc.isEmpty()) key.gestures.put("long_press", gKc);
+                if (gKc != null && !gKc.isEmpty()) {
+                    key.gestures.put("long_press", gKc);
+                    String lpInt0 = (lpIntents != null && lpIntents.length > 0 && lpIntents[0] != null) ? lpIntents[0] : "";
+                    String lpLbl0 = (lpLbls != null && lpLbls.length > 0 && lpLbls[0] != null) ? lpLbls[0] : "";
+                    int lpPopLay = GboardBridge.getActionPopupLayoutId(lpAct);
+                    String popLayRef = (lpPopLay != 0 && tokens != null
+                        && lpPopLay != tokens.flickPopupLabelLayoutId
+                        && lpPopLay != tokens.flickPopupSlideUpLayoutId
+                        && lpPopLay != tokens.rectPopupLayoutId) ? ("@0x" + Integer.toHexString(lpPopLay)) : null;
+                    boolean preservePlain = "PLAIN_TEXT".equalsIgnoreCase(gKc) && "COMMIT".equalsIgnoreCase(lpInt0);
+                    boolean keepInt = !lpInt0.isEmpty() && (!"COMMIT".equalsIgnoreCase(lpInt0) || preservePlain);
+                    if (keepInt || !lpLbl0.isEmpty() || popLayRef != null) {
+                        key.gestureMeta.put("long_press", new GestureMeta(
+                            gKc,
+                            keepInt ? lpInt0 : null,
+                            !lpLbl0.isEmpty() ? lpLbl0 : null,
+                            popLayRef
+                        ));
+                    }
+                }
             }
         }
         extractGesturesInto(key, acts, false, tokens);
@@ -1268,13 +1312,39 @@ public final class StockLayoutImporter {
                     KeySpec pk = k.copy();
                     StateLayerSpec st = pk.states != null ? pk.states.get(pageName) : null;
                     if (st != null) {
-                        if (st.charVal != null) pk.charVal = st.charVal;
-                        pk.label = st.label;
+                        if (st.charVal != null) {
+                            pk.charVal = st.charVal;
+                            pk.special = null;
+                            pk.icon = null;
+                            pk.data = null;
+                            pk.shiftChar = null;
+                            pk.shiftLabel = null;
+                            pk.shiftKeycode = null;
+                            pk.shiftIntention = null;
+                            pk.shiftPopup = null;
+                            pk.shiftPopupLabels = null;
+                            pk.capsChar = null;
+                            pk.capsLabel = null;
+                            pk.capsKeycode = null;
+                            pk.capsIntention = null;
+                            pk.capsPopup = null;
+                            pk.capsPopupLabels = null;
+                            pk.label = st.label;
+                            pk.popup = st.popup != null ? new ArrayList<>(st.popup) : new ArrayList<String>();
+                            pk.popupLabels = st.popupLabels != null ? new ArrayList<>(st.popupLabels) : null;
+                            pk.popupKeycode = st.popupKeycode;
+                            pk.popupIntention = st.popupIntention;
+                        } else {
+                            if (st.label != null) pk.label = st.label;
+                            if (st.popup != null) {
+                                pk.popup = new ArrayList<>(st.popup);
+                                pk.popupLabels = st.popupLabels != null ? new ArrayList<>(st.popupLabels) : null;
+                                pk.popupKeycode = st.popupKeycode;
+                                pk.popupIntention = st.popupIntention;
+                            }
+                        }
                         if (st.keycode != null) pk.keycode = st.keycode;
                         if (st.intention != null) pk.intention = st.intention;
-                        if (st.popup != null) pk.popup = new ArrayList<>(st.popup);
-                        pk.popupLabels = st.popupLabels != null ? new ArrayList<>(st.popupLabels) : null;
-                        pk.popupKeycode = st.popupKeycode;
                     }
                     if (pk.states != null) {
                         for (String sp : subPages) pk.states.remove(sp);
@@ -1310,10 +1380,10 @@ public final class StockLayoutImporter {
         String layerChar = formatImportedChar(lRes[0], visLbl);
         String autoUpper = StudioTextUtils.isAllLetters(key.charVal) ? StudioTextUtils.smartUpper(key.charVal) : null;
 
-        if (!layerChar.isEmpty() && !layerChar.equals(key.charVal)) {
-            if (!isCaps && (autoUpper == null || !autoUpper.equals(layerChar))) {
+        if (!layerChar.isEmpty()) {
+            if (!isCaps && !layerChar.equals(key.charVal) && (autoUpper == null || !autoUpper.equals(layerChar))) {
                 key.shiftChar = layerChar;
-            } else if (isCaps && !layerChar.equals(key.shiftChar != null ? key.shiftChar : autoUpper)) {
+            } else if (isCaps && !layerChar.equals(key.shiftChar != null ? key.shiftChar : (autoUpper != null ? autoUpper : key.charVal))) {
                 key.capsChar = layerChar;
             }
         }
@@ -1338,7 +1408,9 @@ public final class StockLayoutImporter {
                 }
                 String effShiftKc = key.shiftKeycode != null ? key.shiftKeycode : baseEffKc;
                 String natShiftInt = ("ALPHABET".equalsIgnoreCase(effShiftKc) || "DEAD_KEY".equalsIgnoreCase(effShiftKc)) ? "DECODE" : "COMMIT";
-                if (!sInt.isEmpty() && !sInt.equals(natShiftInt)) {
+                boolean keepShiftPlainCommit = "PLAIN_TEXT".equalsIgnoreCase(effShiftKc) && "COMMIT".equalsIgnoreCase(sInt)
+                    && (key.shiftKeycode != null || !"PLAIN_TEXT".equals(nat[0]));
+                if (!sInt.isEmpty() && (!sInt.equals(natShiftInt) || keepShiftPlainCommit)) {
                     if (key.shiftKeycode == null && "PLAIN_TEXT".equals(sKcName)) {
                         key.shiftKeycode = "PLAIN_TEXT";
                     }
@@ -1362,7 +1434,14 @@ public final class StockLayoutImporter {
                 }
                 String effCapsKc = key.capsKeycode != null ? key.capsKeycode : refKc;
                 String natCapsInt = ("ALPHABET".equalsIgnoreCase(effCapsKc) || "DEAD_KEY".equalsIgnoreCase(effCapsKc)) ? "DECODE" : "COMMIT";
-                if (!cInt.isEmpty() && !cInt.equals(natCapsInt)) {
+                String capsTargetChar = !layerChar.isEmpty() ? layerChar : key.charVal;
+                String capsNatKc = StudioTextUtils.resolveCharAction(capsTargetChar)[0];
+                boolean keepCapsPlainCommit = "PLAIN_TEXT".equalsIgnoreCase(effCapsKc) && "COMMIT".equalsIgnoreCase(cInt)
+                    && (key.capsKeycode != null || !"PLAIN_TEXT".equals(capsNatKc));
+                if (!cInt.isEmpty() && (!cInt.equals(natCapsInt) || keepCapsPlainCommit)) {
+                    if (key.capsKeycode == null && "PLAIN_TEXT".equals(cKcName)) {
+                        key.capsKeycode = "PLAIN_TEXT";
+                    }
                     key.capsIntention = cInt;
                 }
             }
@@ -1442,7 +1521,8 @@ public final class StockLayoutImporter {
                 && popLayId != tokens.rectPopupLayoutId) {
                 popLayRef = "@0x" + Integer.toHexString(popLayId);
             }
-            boolean hasNonDefaultIntent = !intent0.isEmpty() && !"COMMIT".equalsIgnoreCase(intent0);
+            boolean preservePlainCommit = "PLAIN_TEXT".equalsIgnoreCase(gKcName) && "COMMIT".equalsIgnoreCase(intent0);
+            boolean hasNonDefaultIntent = !intent0.isEmpty() && (!"COMMIT".equalsIgnoreCase(intent0) || preservePlainCommit);
             boolean hasDistinctLabel = !lbl0.isEmpty() && !lbl0.equals(data0);
             if ((gKcName != null && !gKcName.isEmpty()) || hasNonDefaultIntent || hasDistinctLabel || popLayRef != null) {
                 GestureMeta gm = new GestureMeta(
@@ -1460,6 +1540,14 @@ public final class StockLayoutImporter {
                 }
             }
         }
+    }
+
+    private static boolean hasNonEmptyString(String[] arr) {
+        if (arr == null) return false;
+        for (String s : arr) {
+            if (s != null && !s.isEmpty()) return true;
+        }
+        return false;
     }
 
     private static ActionDef findAction(ActionDef[] acts, String typeName) {
