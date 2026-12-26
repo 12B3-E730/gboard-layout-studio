@@ -48,13 +48,19 @@ public final class StudioFontManager {
         public final long sizeBytes;
         public final boolean builtin;
         public final Typeface typeface;
+        public final String subtitle;
 
         public FontEntry(String fontRef, String displayName, long sizeBytes, boolean builtin, Typeface typeface) {
+            this(fontRef, displayName, sizeBytes, builtin, typeface, "");
+        }
+
+        public FontEntry(String fontRef, String displayName, long sizeBytes, boolean builtin, Typeface typeface, String subtitle) {
             this.fontRef = fontRef;
             this.displayName = displayName;
             this.sizeBytes = sizeBytes;
             this.builtin = builtin;
             this.typeface = typeface;
+            this.subtitle = subtitle != null ? subtitle : "";
         }
     }
 
@@ -100,10 +106,14 @@ public final class StudioFontManager {
 
     public static List<FontEntry> getBuiltinPresets() {
         List<FontEntry> list = new ArrayList<>();
-        list.add(new FontEntry(BUILTIN_DEFAULT, "Gboard Default", 0L, true, null));
-        list.add(new FontEntry(BUILTIN_SANS, "Sans Serif", 0L, true, Typeface.SANS_SERIF));
-        list.add(new FontEntry(BUILTIN_SERIF, "Serif", 0L, true, Typeface.SERIF));
-        list.add(new FontEntry(BUILTIN_MONO, "Monospace", 0L, true, Typeface.MONOSPACE));
+        list.add(new FontEntry(BUILTIN_DEFAULT, "Gboard Default", 0L, true, null,
+            "Fallback: Gboard's default typeface"));
+        list.add(new FontEntry(BUILTIN_SANS, "Sans Serif", 0L, true, Typeface.SANS_SERIF,
+            "Built-in preset"));
+        list.add(new FontEntry(BUILTIN_SERIF, "Serif", 0L, true, Typeface.SERIF,
+            "Built-in preset"));
+        list.add(new FontEntry(BUILTIN_MONO, "Monospace", 0L, true, Typeface.MONOSPACE,
+            "Built-in preset"));
         return list;
     }
 
@@ -307,6 +317,7 @@ public final class StudioFontManager {
         }
         String ref = spec.fontFile.trim();
         String base;
+        boolean missing = false;
         if (BUILTIN_SANS.equals(ref)) base = "Sans Serif";
         else if (BUILTIN_SERIF.equals(ref)) base = "Serif";
         else if (BUILTIN_MONO.equals(ref)) base = "Monospace";
@@ -315,13 +326,17 @@ public final class StudioFontManager {
                 ? spec.fontName.trim()
                 : friendlyNameFromFile(ref);
             Typeface tf = ctx != null ? resolveTypeface(ctx, ref) : null;
-            base = (ctx != null && tf == null) ? ("Missing: " + friendly) : friendly;
+            base = friendly;
+            missing = (ctx != null && tf == null);
         }
         float sc = clampScale(spec.fontScale);
-        if (Math.abs(sc - 1.0f) > 0.005f) {
-            return String.format(Locale.US, "%s (%.2fx)", base, sc);
+        boolean hasScale = Math.abs(sc - 1.0f) > 0.005f;
+        if (missing) {
+            return hasScale
+                ? String.format(Locale.US, "Missing: %s (%.2fx, fallback: Gboard Default)", base, sc)
+                : ("Missing: " + base + " (fallback: Gboard Default)");
         }
-        return base;
+        return hasScale ? String.format(Locale.US, "%s (%.2fx)", base, sc) : base;
     }
 
     public static void applyToTextView(TextView tv, Typeface customTf, boolean preserveBoldStyle, float scale) {

@@ -51,12 +51,6 @@ python3 glt.py patch path/to/gboard.apks --studio -o gboard_patched_signed.apk
 
 See [docs/01-getting-started.md](docs/01-getting-started.md) and [docs/08-in-app-layout-studio.md](docs/08-in-app-layout-studio.md) for detailed guides.
 
-## Public Release Checklist
+## License
 
-Before switching this repository from **Private** to **Public**:
-
-- [ ] Choose and add a `LICENSE` file.
-- [x] Replace Termux-specific default tool paths in `glt.py` and `dex/build_studio.py` with cross-platform env/PATH discovery.
-- [x] Organize root example JSONs into `layouts/examples/` and planning notes into `docs/notes/`.
-- [ ] Confirm core on-device issues (Japanese 12-key parity, Korean `10 key` selectability, CJK/password-field behavior) are resolved and documented.
-- [ ] Re-audit git history for any accidentally committed binaries, keys, or personal data.
+Released under the [MIT License](LICENSE).

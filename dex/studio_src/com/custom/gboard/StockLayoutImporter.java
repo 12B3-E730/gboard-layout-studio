@@ -671,6 +671,9 @@ public final class StockLayoutImporter {
                         }
                         colEntries.add(new ColEntry(cw, wRows));
                         if (cRows.size() >= 2) multiRowCols++;
+                    } else if (isStructuralSpacerColumn(ch)) {
+                        float cw = ch.weight > 0f ? ch.weight : 1.0f;
+                        colEntries.add(new ColEntry(cw, Collections.<WeightedColRow>emptyList()));
                     }
                 }
                 if (multiRowCols >= 2) {
@@ -683,12 +686,17 @@ public final class StockLayoutImporter {
                     }
                     if (hasLargeCol && hasUnresolvedSmallCol) {
                         float knownLargeSum = 0f;
+                        int largeCnt = 0;
                         int smallCnt = 0;
                         for (ColEntry ce : colEntries) {
-                            if (ce.weight >= 20.0f) knownLargeSum += ce.weight;
-                            else smallCnt++;
+                            if (ce.weight >= 20.0f) {
+                                knownLargeSum += ce.weight;
+                                largeCnt++;
+                            } else {
+                                smallCnt++;
+                            }
                         }
-                        int largeCnt = Math.max(1, colEntries.size() - smallCnt);
+                        largeCnt = Math.max(1, largeCnt);
                         float avgLarge = knownLargeSum / largeCnt;
                         float inferredTotal = (knownLargeSum < 1000.0f) ? 1000.0f : (knownLargeSum + smallCnt * avgLarge);
                         float fallbackColW = (inferredTotal > knownLargeSum)
@@ -709,11 +717,13 @@ public final class StockLayoutImporter {
                     for (int ri = 0; ri < maxR; ri++) merged.add(new ArrayList<ParsedSlot>());
                     for (ColEntry ce : colEntries) {
                         int k = ce.rows.size();
+                        boolean[] placed = new boolean[maxR];
                         for (int ri = 0; ri < k; ri++) {
                             WeightedColRow wr = ce.rows.get(ri);
                             int targetR = (k == maxR)
                                 ? ri
                                 : Math.min(maxR - 1, Math.max(0, (int) Math.round(wr.midFrac * maxR - 0.5)));
+                            placed[targetR] = true;
                             float rowSum = 0f;
                             for (ParsedSlot s : wr.slots) rowSum += (s.weight > 0f ? s.weight : 1.0f);
                             if (rowSum <= 0f) rowSum = Math.max(1, wr.slots.size());
@@ -725,6 +735,15 @@ public final class StockLayoutImporter {
                                 float baseW = s.weight > 0f ? s.weight : 1.0f;
                                 ns.weight = (baseW / rowSum) * ce.weight;
                                 merged.get(targetR).add(ns);
+                            }
+                        }
+                        // Preserve horizontal column alignment with a spacer slot for every row where this column has no key
+                        for (int ri = 0; ri < maxR; ri++) {
+                            if (!placed[ri]) {
+                                ParsedSlot sp = new ParsedSlot();
+                                sp.spacer = true;
+                                sp.weight = ce.weight;
+                                merged.get(ri).add(sp);
                             }
                         }
                     }
@@ -831,12 +850,32 @@ public final class StockLayoutImporter {
         return (matched == cRows.size()) ? wRows : null;
     }
 
+    private static boolean isStructuralSpacerColumn(LayoutNode node) {
+        if (node == null || node.gone) return false;
+        if (node.weight >= 20.0f) return true;
+        if (node.children == null || node.children.isEmpty()) return false;
+        for (LayoutNode ch : node.children) {
+            if (ch.gone) continue;
+            if (!"ImageView".equals(ch.tag)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void collectFlatHorizontalItems(
         List<LayoutNode> nodes,
         List<List<ParsedSlot>> outRows,
         List<ParsedSlot> flatRow,
         KeyMappingDef km
     ) {
+        boolean hasLargeSibling = false;
+        for (LayoutNode n : nodes) {
+            if (!n.gone && n.weight >= 20.0f) {
+                hasLargeSibling = true;
+                break;
+            }
+        }
         for (LayoutNode ch : nodes) {
             if (ch.gone) continue;
             String ctag = ch.tag != null ? ch.tag : "";
@@ -856,8 +895,22 @@ public final class StockLayoutImporter {
                 }
             } else if (ch.orientation == 1) {
                 collectContainerRows(ch, outRows, km);
-            } else {
-                collectFlatHorizontalItems(ch.children, outRows, flatRow, km);
+            } else if (!ch.children.isEmpty()) {
+                List<ParsedSlot> subRow = new ArrayList<>();
+                collectFlatHorizontalItems(ch.children, outRows, subRow, km);
+                if (!subRow.isEmpty()) {
+                    if (ch.weight > 0f && (ch.weight >= 20.0f || Math.abs(ch.weight - 1.0f) > 0.01f || hasLargeSibling)) {
+                        float subSum = 0f;
+                        for (ParsedSlot s : subRow) subSum += (s.weight > 0f ? s.weight : 1.0f);
+                        if (subSum > 0f) {
+                            for (ParsedSlot s : subRow) {
+                                float bw = s.weight > 0f ? s.weight : 1.0f;
+                                s.weight = (bw / subSum) * ch.weight;
+                            }
+                        }
+                    }
+                    flatRow.addAll(subRow);
+                }
             }
         }
     }

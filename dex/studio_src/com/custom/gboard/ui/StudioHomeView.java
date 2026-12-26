@@ -33,6 +33,7 @@ public final class StudioHomeView extends LinearLayout {
 
     public interface Listener {
         void onEditLayout(LayoutSpec spec);
+        void onPickFont(LayoutSpec spec);
         void onActivateLayout(LayoutSpec spec);
         void onToggleActivated(LayoutSpec spec);
         void onTogglePin(LayoutSpec spec);
@@ -635,6 +636,9 @@ public final class StudioHomeView extends LinearLayout {
         List<StudioUiTheme.MenuOption> opts = new ArrayList<>();
         opts.add(new StudioUiTheme.MenuOption("edit", "Edit Layout", false, false, new Runnable() {
             @Override public void run() { listener.onEditLayout(spec); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("palette", "Keyboard Font...", false, false, new Runnable() {
+            @Override public void run() { listener.onPickFont(spec); }
         }));
         if (!isActive) {
             opts.add(new StudioUiTheme.MenuOption("check", "Set as Primary", false, false, new Runnable() {

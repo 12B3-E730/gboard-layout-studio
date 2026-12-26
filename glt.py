@@ -1422,11 +1422,25 @@ class GboardLayoutCompiler:
             )
         return self._format_action_tag(action_type, "PLAIN_TEXT", data=val_str, intention="COMMIT", popup_layout=default_popup_layout)
 
+    def _slot_used_as_real_key(self) -> set:
+        used = set()
+        for r_idx, row in enumerate(self.rows):
+            for c_idx, key in enumerate(row):
+                if not key.get("spacer"):
+                    used.add((r_idx, c_idx))
+        for page_rows in (self.alt_pages or {}).values():
+            for r_idx, row in enumerate(page_rows):
+                for c_idx, key in enumerate(row):
+                    if not key.get("spacer"):
+                        used.add((r_idx, c_idx))
+        return used
+
     def compile_body_layout_xml(self) -> str:
         """
         Generates the Android SoftKeyboardView body layout XML (res/layout/gl_keyboard_body_<variant>.xml)
         matching Gboard's native row/weight/SoftKeyView hierarchy.
         """
+        used_slots = self._slot_used_as_real_key()
         lines = [
             '<?xml version="1.0" encoding="utf-8"?>',
             '<com.google.android.libraries.inputmethod.widgets.SoftKeyboardView',
@@ -1457,14 +1471,22 @@ class GboardLayoutCompiler:
             lines.append('        android:layout_weight="1"')
             lines.append('        android:orientation="horizontal"')
             lines.append(f'        android:weightSum="{weight_sum:.2f}">')
-            for c_idx, weight in enumerate(row_weights):
-                lines.append('      <com.google.android.libraries.inputmethod.widgets.SoftKeyView')
-                lines.append(f'          android:id="@id/gl_key_{r_idx}_{c_idx}"')
-                lines.append('          android:layout_width="0dp"')
-                lines.append('          android:layout_height="match_parent"')
-                lines.append('          android:layout_margin="2dp"')
-                lines.append(f'          android:layout_weight="{weight:.2f}"')
-                lines.append('          android:background="@drawable/gl_key_bg"/>')
+            for c_idx, (key, weight) in enumerate(zip(row, row_weights)):
+                if key.get("spacer") and (r_idx, c_idx) not in used_slots:
+                    lines.append('      <Space')
+                    lines.append('          android:layout_width="0dp"')
+                    lines.append('          android:layout_height="match_parent"')
+                    lines.append(f'          android:layout_weight="{weight:.2f}"/>')
+                else:
+                    lines.append('      <com.google.android.libraries.inputmethod.widgets.SoftKeyView')
+                    lines.append(f'          android:id="@id/gl_key_{r_idx}_{c_idx}"')
+                    lines.append('          android:layout_width="0dp"')
+                    lines.append('          android:layout_height="match_parent"')
+                    lines.append('          android:layout_margin="2dp"')
+                    lines.append(f'          android:layout_weight="{weight:.2f}"')
+                    if key.get("spacer"):
+                        lines.append('          android:visibility="invisible"')
+                    lines.append('          android:background="@drawable/gl_key_bg"/>')
             lines.append('    </LinearLayout>')
         lines.extend([
             '  </LinearLayout>',
@@ -1576,14 +1598,6 @@ class GboardLayoutCompiler:
             "CAPS": {},
             "ALT": {}
         }
-        spacer_emitted = False
-
-        def ensure_spacer_softkey() -> str:
-            nonlocal spacer_emitted
-            if not spacer_emitted:
-                lines.append('        <softkey id="@id/gl_sk_spacer" layout="@layout/gl_softkey_standard"/>')
-                spacer_emitted = True
-            return "@id/gl_sk_spacer"
 
         def _flick_slot_tok(raw_v: Any, gm: Optional[Dict[str, Any]]) -> str:
             if isinstance(gm, dict) and gm.get("label"):
@@ -1776,9 +1790,7 @@ class GboardLayoutCompiler:
                 coord = (r_idx, c_idx)
 
                 if key.get("spacer"):
-                    sp_id = ensure_spacer_softkey()
-                    for layer in ("BASE", "SHIFT", "CAPS", "ALT"):
-                        state_id_maps[layer][coord] = sp_id
+                    continue
                 elif special and special in SPECIAL_KEY_CONFIGS:
                     cfg = SPECIAL_KEY_CONFIGS[special]
                     key_id = f"@id/{cfg['id_prefix']}_{r_idx}_{c_idx}"
@@ -1931,7 +1943,7 @@ class GboardLayoutCompiler:
                 for c_idx, key in enumerate(prow):
                     coord = (r_idx, c_idx)
                     if key.get("spacer"):
-                        p_map[coord] = ensure_spacer_softkey()
+                        continue
                     elif r_idx < len(self.rows) and c_idx < len(self.rows[r_idx]) and key == self.rows[r_idx][c_idx]:
                         p_map[coord] = state_id_maps["BASE"][coord]
                     elif key.get("special") and key["special"] in SPECIAL_KEY_CONFIGS:
@@ -1977,8 +1989,9 @@ class GboardLayoutCompiler:
             t_rows = target_rows if target_rows is not None else self.rows
             for r_idx, row in enumerate(t_rows):
                 for c_idx in range(len(row)):
-                    key_id = mapping_dict[(r_idx, c_idx)]
-                    lines.append(f'        <mapping view_id="@id/gl_key_{r_idx}_{c_idx}" key_id="{key_id}"/>')
+                    key_id = mapping_dict.get((r_idx, c_idx))
+                    if key_id:
+                        lines.append(f'        <mapping view_id="@id/gl_key_{r_idx}_{c_idx}" key_id="{key_id}"/>')
             lines.append('      </key_mapping>')
 
         emit_mapping_block(None, state_id_maps["BASE"])
@@ -12276,6 +12289,9 @@ class GboardPatcher:
         for r_el in upper_rows:
             new_row = ET.SubElement(upper_ll, "LinearLayout", {"style": f'@style/{tokens["upper_row_style"]}'})
             for skv in list(r_el):
+                if skv.tag == "Space" or skv.tag.endswith(".Space"):
+                    ET.SubElement(new_row, skv.tag, dict(skv.attrib))
+                    continue
                 if "SoftKeyView" not in skv.tag:
                     continue
                 vid = skv.get(f"{{{android_ns}}}id", "")
@@ -12290,6 +12306,9 @@ class GboardPatcher:
             }
             new_bottom = ET.SubElement(outer_ll, "LinearLayout", b_attrs)
             for skv in list(bottom_row):
+                if skv.tag == "Space" or skv.tag.endswith(".Space"):
+                    ET.SubElement(new_bottom, skv.tag, dict(skv.attrib))
+                    continue
                 if "SoftKeyView" not in skv.tag:
                     continue
                 vid = skv.get(f"{{{android_ns}}}id", "")

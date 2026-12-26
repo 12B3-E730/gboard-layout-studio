@@ -1307,10 +1307,10 @@ public final class LayoutSettingsView extends LinearLayout {
         previewBox.addView(sampleTv);
 
         String srcHint;
-        if (curRef.isEmpty()) srcHint = "Using Gboard's system typeface";
-        else if (StudioFontManager.isBuiltinFont(curRef)) srcHint = "Built-in Android preset (" + curRef + ")";
-        else if (activeTf != null) srcHint = "Custom font file: " + curRef;
-        else srcHint = "Missing font file: " + curRef + " (falling back to default)";
+        if (curRef.isEmpty()) srcHint = "Using Gboard Default typeface";
+        else if (StudioFontManager.isBuiltinFont(curRef)) srcHint = "Built-in Android preset (" + curRef + ") • Fallback: Gboard Default";
+        else if (activeTf != null) srcHint = "Custom font file: " + curRef + " • Fallback: Gboard Default";
+        else srcHint = "Missing font file: " + curRef + " • Fallback: Gboard Default";
 
         TextView metaTv = theme.label(ctx, srcHint, 11f, false, theme.textSecondary);
         metaTv.setPadding(0, theme.dp(3), 0, 0);
@@ -1381,7 +1381,7 @@ public final class LayoutSettingsView extends LinearLayout {
             ctx,
             "Typography & Custom Font",
             StudioFontManager.describeFont(ctx, spec),
-            StudioFontManager.hasCustomFont(spec),
+            true,
             fontBody
         );
     }
@@ -1502,7 +1502,9 @@ public final class LayoutSettingsView extends LinearLayout {
         col.addView(title);
 
         String subTxt = entry.builtin
-            ? (entry.fontRef.isEmpty() ? "System keyboard default" : "Built-in preset")
+            ? (!entry.subtitle.isEmpty()
+                ? entry.subtitle
+                : (entry.fontRef.isEmpty() ? "Fallback: Gboard's default typeface" : "Built-in preset"))
             : (entry.fontRef + " • " + Math.max(1L, entry.sizeBytes / 1024L) + " KB");
         TextView sub = theme.label(ctx, subTxt, 10.5f, false, theme.textSecondary);
         sub.setSingleLine(true);

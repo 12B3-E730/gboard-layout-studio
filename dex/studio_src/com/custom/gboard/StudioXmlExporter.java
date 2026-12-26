@@ -71,7 +71,38 @@ public final class StudioXmlExporter {
         zos.closeEntry();
     }
 
+    private static boolean[][] computeSlotUsedAsRealKey(LayoutSpec spec) {
+        List<List<KeySpec>> rows = spec != null && spec.rows != null ? spec.rows : new ArrayList<List<KeySpec>>();
+        boolean[][] used = new boolean[rows.size()][];
+        for (int r = 0; r < rows.size(); r++) {
+            List<KeySpec> row = rows.get(r);
+            int cols = row != null ? row.size() : 0;
+            used[r] = new boolean[cols];
+            for (int c = 0; c < cols; c++) {
+                KeySpec k = row.get(c);
+                used[r][c] = k != null && !k.spacer;
+            }
+        }
+        if (spec != null && spec.altPages != null && !spec.altPages.isEmpty()) {
+            for (List<List<KeySpec>> pRows : spec.altPages.values()) {
+                if (pRows == null) continue;
+                for (int r = 0; r < pRows.size() && r < used.length; r++) {
+                    List<KeySpec> prow = pRows.get(r);
+                    if (prow == null) continue;
+                    for (int c = 0; c < prow.size() && c < used[r].length; c++) {
+                        KeySpec pk = prow.get(c);
+                        if (pk != null && !pk.spacer) {
+                            used[r][c] = true;
+                        }
+                    }
+                }
+            }
+        }
+        return used;
+    }
+
     public static String buildBodyLayoutXml(LayoutSpec spec) {
+        boolean[][] slotUsedAsRealKey = computeSlotUsedAsRealKey(spec);
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
         sb.append("<com.google.android.libraries.inputmethod.widgets.SoftKeyboardView\n");
@@ -94,11 +125,21 @@ public final class StudioXmlExporter {
             List<KeySpec> row = rows.get(r);
             for (int c = 0; c < row.size(); c++) {
                 KeySpec k = row.get(c);
-                sb.append("      <com.google.android.libraries.inputmethod.widgets.SoftKeyView\n");
-                sb.append("          android:id=\"@id/gl_key_").append(r).append("_").append(c).append("\"\n");
-                sb.append("          android:layout_width=\"0dp\"\n");
-                sb.append("          android:layout_height=\"match_parent\"\n");
-                sb.append("          android:layout_weight=\"").append(formatWeight(k.effectiveWeight())).append("\"/>\n");
+                if (k.spacer && !slotUsedAsRealKey[r][c]) {
+                    sb.append("      <Space\n");
+                    sb.append("          android:layout_width=\"0dp\"\n");
+                    sb.append("          android:layout_height=\"match_parent\"\n");
+                    sb.append("          android:layout_weight=\"").append(formatWeight(k.effectiveWeight())).append("\"/>\n");
+                } else {
+                    sb.append("      <com.google.android.libraries.inputmethod.widgets.SoftKeyView\n");
+                    sb.append("          android:id=\"@id/gl_key_").append(r).append("_").append(c).append("\"\n");
+                    sb.append("          android:layout_width=\"0dp\"\n");
+                    sb.append("          android:layout_height=\"match_parent\"\n");
+                    if (k.spacer) {
+                        sb.append("          android:visibility=\"invisible\"\n");
+                    }
+                    sb.append("          android:layout_weight=\"").append(formatWeight(k.effectiveWeight())).append("\"/>\n");
+                }
             }
             sb.append("    </LinearLayout>\n");
         }
@@ -181,7 +222,6 @@ public final class StudioXmlExporter {
         Map<String, String> shiftMap = new LinkedHashMap<>();
         Map<String, String> capsMap = new LinkedHashMap<>();
         Map<String, String> altMap = new LinkedHashMap<>();
-        boolean[] emittedSpacer = new boolean[1];
 
         boolean hasShift = detectHasShift(spec.rows);
         boolean keyDefaultUpper = spec.uppercasePopup;
@@ -192,16 +232,6 @@ public final class StudioXmlExporter {
                 KeySpec k = row.get(c);
                 String coord = r + "," + c;
                 if (k.spacer) {
-                    if (!emittedSpacer[0]) {
-                        String spLay = (tokens != null && tokens.rawJson != null && !tokens.rawJson.optString("func_icon_layout", "").isEmpty())
-                            ? tokens.rawJson.optString("func_icon_layout") : "@layout/gl_softkey_standard";
-                        sb.append("          <softkey id=\"@id/gl_sk_spacer\" layout=\"").append(esc(spLay)).append("\" multi_touch=\"false\"/>\n");
-                        emittedSpacer[0] = true;
-                    }
-                    baseMap.put(coord, "@id/gl_sk_spacer");
-                    shiftMap.put(coord, "@id/gl_sk_spacer");
-                    capsMap.put(coord, "@id/gl_sk_spacer");
-                    altMap.put(coord, "@id/gl_sk_spacer");
                     continue;
                 }
                 if (k.special != null && StudioLayoutModel.SPECIAL_CONFIGS.containsKey(k.special)) {
@@ -338,13 +368,7 @@ public final class StudioXmlExporter {
                         KeySpec pk = prow.get(c);
                         String coord = r + "," + c;
                         if (pk.spacer) {
-                            if (!emittedSpacer[0]) {
-                                String spLay = (tokens != null && tokens.rawJson != null && !tokens.rawJson.optString("func_icon_layout", "").isEmpty())
-                                    ? tokens.rawJson.optString("func_icon_layout") : "@layout/gl_softkey_standard";
-                                sb.append("          <softkey id=\"@id/gl_sk_spacer\" layout=\"").append(esc(spLay)).append("\" multi_touch=\"false\"/>\n");
-                                emittedSpacer[0] = true;
-                            }
-                            pMap.put(coord, "@id/gl_sk_spacer");
+                            continue;
                         } else if (pk.special != null && StudioLayoutModel.SPECIAL_CONFIGS.containsKey(pk.special)) {
                             SpecialConfig cfg = StudioLayoutModel.SPECIAL_CONFIGS.get(pk.special);
                             String pid = "@id/gl_sk_" + cfg.name.toLowerCase(Locale.ROOT) + "_" + r + "_" + c + "_" + slug;

@@ -22,6 +22,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -57,6 +58,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     private static final int REQ_EXPORT_ZIP = 2003;
     private static final int REQ_EXPORT_MOSHI_JSON = 2004;
     private static final int REQ_IMPORT_FONT = 2005;
+    private static final float[] FONT_SCALE_PRESETS = {0.80f, 0.90f, 1.00f, 1.10f, 1.20f, 1.35f};
 
     private static final String STATE_EDITING_DRAFT = "state_editing_draft";
     private static final String STATE_EDITOR_TAB = "state_editor_tab";
@@ -421,6 +423,9 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         homeView = new StudioHomeView(this, theme, new StudioHomeView.Listener() {
             @Override public void onEditLayout(LayoutSpec spec) {
                 openEditor(spec);
+            }
+            @Override public void onPickFont(final LayoutSpec spec) {
+                showHomeFontPickerDialog(spec);
             }
             @Override public void onActivateLayout(LayoutSpec spec) {
                 StudioStore.setActiveLayout(LayoutStudioActivity.this, spec.studioId);
@@ -1377,6 +1382,194 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         safeStartActivityForResult(i, REQ_EXPORT_ZIP, "No document picker app found", true, false);
     }
 
+    private void showHomeFontPickerDialog(final LayoutSpec spec) {
+        if (spec == null) return;
+        final String titleName = (spec.displayName != null && !spec.displayName.trim().isEmpty())
+            ? spec.displayName
+            : spec.variant;
+        final List<FontEntry> builtins = StudioFontManager.getBuiltinPresets();
+        final List<FontEntry> imported = StudioFontManager.listImportedFonts(this);
+        final String activeRef = spec.fontFile != null ? spec.fontFile.trim() : "";
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+
+        final TextView currentTv = theme.label(
+            this,
+            "Current: " + StudioFontManager.describeFont(this, spec),
+            12f, true, theme.textPrimary
+        );
+        root.addView(currentTv);
+
+        TextView fallbackHint = theme.label(
+            this,
+            "Fallback: Gboard Default if a font file is missing or invalid.",
+            11f, false, theme.textSecondary
+        );
+        fallbackHint.setPadding(0, theme.dp(2), 0, theme.dp(6));
+        root.addView(fallbackHint);
+
+        // Quick font scale pills
+        TextView scHdr = theme.label(this, "Font Size Scale", 12f, true, theme.textSecondary);
+        scHdr.setPadding(0, theme.dp(2), 0, theme.dp(4));
+        root.addView(scHdr);
+
+        HorizontalScrollView shs = new HorizontalScrollView(this);
+        shs.setHorizontalScrollBarEnabled(false);
+        final LinearLayout scStrip = new LinearLayout(this);
+        scStrip.setOrientation(LinearLayout.HORIZONTAL);
+        shs.addView(scStrip);
+        root.addView(shs);
+
+        final Runnable[] renderScalePills = new Runnable[1];
+        renderScalePills[0] = new Runnable() {
+            @Override public void run() {
+                scStrip.removeAllViews();
+                float curScale = StudioFontManager.clampScale(spec.fontScale);
+                for (final float preset : FONT_SCALE_PRESETS) {
+                    boolean sel = Math.abs(curScale - preset) < 0.02f;
+                    final String lbl = String.format(Locale.US, "%.2fx", preset);
+                    TextView pill = theme.pillButton(LayoutStudioActivity.this, lbl, sel);
+                    pill.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            spec.fontScale = preset;
+                            StudioStore.saveLayout(LayoutStudioActivity.this, spec);
+                            StudioKeyboardControllerLiveRestart();
+                            refreshHome();
+                            currentTv.setText("Current: " + StudioFontManager.describeFont(LayoutStudioActivity.this, spec));
+                            renderScalePills[0].run();
+                            toast("Font scale set to " + lbl);
+                        }
+                    });
+                    LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    plp.rightMargin = theme.dp(5);
+                    scStrip.addView(pill, plp);
+                }
+            }
+        };
+        renderScalePills[0].run();
+
+        final StudioUiTheme.StudioDialog[] dlgHolder = new StudioUiTheme.StudioDialog[1];
+
+        TextView biHdr = theme.label(this, "Built-in Typography", 12f, true, theme.textSecondary);
+        biHdr.setPadding(0, theme.dp(10), 0, theme.dp(2));
+        root.addView(biHdr);
+        for (final FontEntry entry : builtins) {
+            root.addView(buildHomeFontRow(entry, activeRef.equals(entry.fontRef), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    spec.fontFile = entry.fontRef.isEmpty() ? null : entry.fontRef;
+                    spec.fontName = entry.fontRef.isEmpty() ? null : entry.displayName;
+                    StudioStore.saveLayout(LayoutStudioActivity.this, spec);
+                    StudioKeyboardControllerLiveRestart();
+                    refreshHome();
+                    if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                    toast("Font set to " + entry.displayName);
+                }
+            }));
+        }
+
+        TextView impHdr = theme.label(this, "Imported Fonts (" + imported.size() + ")", 12f, true, theme.textSecondary);
+        impHdr.setPadding(0, theme.dp(10), 0, theme.dp(2));
+        root.addView(impHdr);
+        if (imported.isEmpty()) {
+            TextView empty = theme.label(
+                this,
+                "No custom .ttf, .otf, or .ttc fonts imported yet.",
+                11.5f, false, theme.textSecondary
+            );
+            empty.setPadding(theme.dp(4), theme.dp(4), theme.dp(4), theme.dp(6));
+            root.addView(empty);
+        } else {
+            for (final FontEntry entry : imported) {
+                root.addView(buildHomeFontRow(entry, activeRef.equals(entry.fontRef), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        spec.fontFile = entry.fontRef;
+                        spec.fontName = entry.displayName;
+                        StudioStore.saveLayout(LayoutStudioActivity.this, spec);
+                        StudioKeyboardControllerLiveRestart();
+                        refreshHome();
+                        if (dlgHolder[0] != null) dlgHolder[0].dismiss();
+                        toast("Font set to " + entry.displayName);
+                    }
+                }));
+            }
+        }
+
+        ScrollView sc = new ScrollView(this);
+        sc.addView(root);
+        dlgHolder[0] = theme.dialog(this, "Keyboard Font: " + titleName)
+            .setIcon("palette")
+            .setView(sc)
+            .setPositiveButton("Import .ttf / .otf...", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    pendingFontSpec = spec;
+                    launchImportFontSaf(spec);
+                }
+            })
+            .setNegativeButton("Close", null)
+            .create();
+        dlgHolder[0].show();
+    }
+
+    private LinearLayout buildHomeFontRow(FontEntry entry, boolean active, View.OnClickListener onSelect) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(theme.roundRect(
+            active ? theme.accentTonalBg : theme.bgSurfaceAlt,
+            10f,
+            active ? theme.accent : theme.border,
+            active ? 1.2f : 0.7f
+        ));
+        int p = theme.dp(8);
+        row.setPadding(p, p, p, p);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = theme.dp(5);
+        row.setLayoutParams(rlp);
+
+        TextView badge = new TextView(this);
+        badge.setText("Aa");
+        badge.setGravity(Gravity.CENTER);
+        badge.setTextSize(15f);
+        badge.setTextColor(active ? theme.accentTonalText : theme.textPrimary);
+        badge.setBackground(theme.roundRect(theme.bgSurface, 8f, theme.border, 0.7f));
+        if (entry.typeface != null) {
+            StudioFontManager.applyToTextView(badge, entry.typeface, false, 1.0f);
+        }
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(theme.dp(40), theme.dp(34));
+        blp.rightMargin = theme.dp(10);
+        row.addView(badge, blp);
+
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        TextView title = theme.label(
+            this,
+            entry.displayName + (active ? "  \u2713" : ""),
+            13f,
+            active,
+            active ? theme.accentTonalText : theme.textPrimary
+        );
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(title);
+
+        String subTxt = entry.builtin
+            ? (!entry.subtitle.isEmpty()
+                ? entry.subtitle
+                : (entry.fontRef.isEmpty() ? "Fallback: Gboard's default typeface" : "Built-in preset"))
+            : (entry.fontRef + " \u2022 " + Math.max(1L, entry.sizeBytes / 1024L) + " KB");
+        TextView sub = theme.label(this, subTxt, 10.5f, false, theme.textSecondary);
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        col.addView(sub);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        row.setOnClickListener(onSelect);
+        return row;
+    }
+
     private void launchImportFontSaf(LayoutSpec spec) {
         pendingFontSpec = spec != null ? spec : editingSpec;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1507,6 +1700,9 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                     } else {
                         target.fontFile = entry.fontRef;
                         target.fontName = entry.displayName;
+                        StudioStore.saveLayout(this, target);
+                        StudioKeyboardControllerLiveRestart();
+                        refreshHome();
                     }
                     toast("Applied font '" + entry.displayName + "'");
                 }

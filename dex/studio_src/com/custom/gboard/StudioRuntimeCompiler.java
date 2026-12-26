@@ -40,6 +40,7 @@ public final class StudioRuntimeCompiler {
         public final List<List<KeySpec>> effectiveRows;
         public final int[][] coordToViewId;
         public final String[][] coordRoles;
+        public final boolean[][] slotUsedAsRealKey;
         public final boolean hasBottomRow;
         public final double keyWidthScaling;
         public final StudioRuleEngine.ExtractedRules extractedRules;
@@ -53,6 +54,7 @@ public final class StudioRuntimeCompiler {
             List<List<KeySpec>> effectiveRows,
             int[][] coordToViewId,
             String[][] coordRoles,
+            boolean[][] slotUsedAsRealKey,
             boolean hasBottomRow,
             double keyWidthScaling,
             StudioRuleEngine.ExtractedRules extractedRules,
@@ -65,6 +67,7 @@ public final class StudioRuntimeCompiler {
             this.effectiveRows = effectiveRows;
             this.coordToViewId = coordToViewId;
             this.coordRoles = coordRoles;
+            this.slotUsedAsRealKey = slotUsedAsRealKey;
             this.hasBottomRow = hasBottomRow;
             this.keyWidthScaling = keyWidthScaling;
             this.extractedRules = extractedRules;
@@ -165,6 +168,7 @@ public final class StudioRuntimeCompiler {
         int rowCount = effectiveRows.size();
         int[][] coordToViewId = new int[rowCount][];
         String[][] coordRoles = new String[rowCount][];
+        boolean[][] slotUsedAsRealKey = new boolean[rowCount][];
         int keySlot = 0;
         int maxKeySlots = tokens.keyIds != null ? tokens.keyIds.length : 0;
         for (int r = 0; r < rowCount; r++) {
@@ -172,6 +176,7 @@ public final class StudioRuntimeCompiler {
             boolean isBottom = hasBottomRow && (r == rowCount - 1);
             coordToViewId[r] = new int[row.size()];
             coordRoles[r] = new String[row.size()];
+            slotUsedAsRealKey[r] = new boolean[row.size()];
             for (int c = 0; c < row.size(); c++) {
                 if (maxKeySlots > 0 && keySlot >= maxKeySlots) {
                     android.util.Log.w("GboardStudio",
@@ -180,6 +185,25 @@ public final class StudioRuntimeCompiler {
                 }
                 coordToViewId[r][c] = tokens.getKeyId(keySlot++);
                 coordRoles[r][c] = classifyKeyRole(row.get(c), isBottom);
+                slotUsedAsRealKey[r][c] = !row.get(c).spacer;
+            }
+        }
+        if (spec.altPages != null && !spec.altPages.isEmpty()) {
+            for (Map.Entry<String, List<List<KeySpec>>> en : spec.altPages.entrySet()) {
+                long[] subStates = parseStateList(en.getKey());
+                if (subStates.length == 0) continue;
+                List<List<KeySpec>> pRows = en.getValue();
+                if (pRows == null) continue;
+                for (int r = 0; r < pRows.size() && r < slotUsedAsRealKey.length; r++) {
+                    List<KeySpec> prow = pRows.get(r);
+                    if (prow == null) continue;
+                    for (int c = 0; c < prow.size() && c < slotUsedAsRealKey[r].length; c++) {
+                        KeySpec pKey = prow.get(c);
+                        if (pKey != null && !pKey.spacer) {
+                            slotUsedAsRealKey[r][c] = true;
+                        }
+                    }
+                }
             }
         }
         ruleEngine.bindViewIds(coordToViewId, ctx);
@@ -194,13 +218,6 @@ public final class StudioRuntimeCompiler {
 
         boolean layoutHasShift = detectLayoutHasShift(effectiveRows);
         Object mappingBuilder = GboardBridge.createKeyMappingBuilder();
-        int spacerSlot = (maxKeySlots > 0 && keySlot < maxKeySlots) ? (maxKeySlots - 1) : -1;
-        int spacerSoftKeyId = (spacerSlot >= 0) ? tokens.getKeyId(spacerSlot) : android.view.View.generateViewId();
-        SoftKeyDef spacerSk = GboardBridge.buildSoftKeyDef(
-            spacerSoftKeyId, tokens.qwertyLabelLayoutId, new ActionDef[0],
-            new int[0], new String[0], new int[0], new int[0],
-            "ON_GESTURE", "NO_SLIDE", false, true, 1.0f, 0, null
-        );
 
         int dynLblId = resolveDynamicLabelId(ctx, tokens);
         ruleEngine.setDefaults(dynLblId, tpl.rectPopupLayoutId);
@@ -213,7 +230,6 @@ public final class StudioRuntimeCompiler {
                 int viewId = coordToViewId[r][c];
                 String coord = r + "," + c;
                 if (key.spacer) {
-                    GboardBridge.addKeyMapping(mappingBuilder, viewId, spacerSk, new long[] {0L});
                     continue;
                 }
                 if (key.special != null && StudioLayoutModel.SPECIAL_CONFIGS.containsKey(key.special)) {
@@ -245,7 +261,7 @@ public final class StudioRuntimeCompiler {
                         KeySpec pKey = prow.get(c);
                         int vid = coordToViewId[r][c];
                         if (pKey.spacer) {
-                            GboardBridge.addKeyMapping(mappingBuilder, vid, spacerSk, subStates);
+                            continue;
                         } else if (pKey.special != null && StudioLayoutModel.SPECIAL_CONFIGS.containsKey(pKey.special)) {
                             for (long basePageMask : subStates) {
                                 long[] pageShiftedStates = (shiftBit != 0L && capsBit != 0L && shiftBit != capsBit)
@@ -329,7 +345,7 @@ public final class StudioRuntimeCompiler {
 
         return new CompiledRuntime(
             effectiveSpec, newKbDef, baseMapping, resolvedTargetId, effectiveRows,
-            coordToViewId, coordRoles, hasBottomRow, scaling, extracted, ruleEngine
+            coordToViewId, coordRoles, slotUsedAsRealKey, hasBottomRow, scaling, extracted, ruleEngine
         );
     }
 
@@ -447,6 +463,25 @@ public final class StudioRuntimeCompiler {
             KeySpec k = row.get(c);
             int vid = runtime.coordToViewId[r][c];
             String role = runtime.coordRoles[r][c];
+            float weight = (float) (k.effectiveWeight() * (isBottom ? 1.0 : runtime.keyWidthScaling));
+
+            if (k.spacer) {
+                boolean usedAsReal = runtime.slotUsedAsRealKey != null
+                    && r < runtime.slotUsedAsRealKey.length
+                    && c < runtime.slotUsedAsRealKey[r].length
+                    && runtime.slotUsedAsRealKey[r][c];
+                if (!usedAsReal) {
+                    View spacerView = new View(rowView.getContext());
+                    spacerView.setVisibility(View.INVISIBLE);
+                    spacerView.setClickable(false);
+                    spacerView.setFocusable(false);
+                    spacerView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    spacerView.setBackground(null);
+                    rowView.addView(spacerView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight));
+                    continue;
+                }
+            }
+
             int keyLayoutId = tokens.getRoleKeyLayoutId(role);
 
             SoftKeyView keyView = null;
@@ -474,12 +509,17 @@ public final class StudioRuntimeCompiler {
             }
             lp.width = 0;
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            lp.weight = (float) (k.effectiveWeight() * (isBottom ? 1.0 : runtime.keyWidthScaling));
+            lp.weight = weight;
 
             if (k.spacer) {
                 keyView.setVisibility(View.INVISIBLE);
                 keyView.setClickable(false);
                 keyView.setFocusable(false);
+                try {
+                    java.lang.reflect.Field initVisField = SoftKeyView.class.getDeclaredField("l");
+                    initVisField.setAccessible(true);
+                    initVisField.setInt(keyView, View.INVISIBLE);
+                } catch (Throwable ignored) {}
             }
             rowView.addView(keyView, lp);
             GboardBridge.attachSoftKeyView(skv, keyView, vid);
