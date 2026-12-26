@@ -673,7 +673,9 @@ public final class StudioUiTheme {
                     String lbl = "";
                     if (k.special == null && k.label != null && !k.label.isEmpty()) lbl = k.label;
                     else if (k.special == null && k.charVal != null && !k.charVal.isEmpty()) lbl = k.charVal;
-                    else if ("SPACE".equals(k.special)) lbl = spec.language != null ? spec.language : "";
+                    else if ("SPACE".equals(k.special)) lbl = (k.label != null && !k.label.trim().isEmpty())
+                        ? k.label.trim()
+                        : (spec.language != null ? spec.language : "");
                     if (lbl.codePointCount(0, lbl.length()) > 3) {
                         lbl = lbl.substring(0, lbl.offsetByCodePoints(0, 3));
                     }

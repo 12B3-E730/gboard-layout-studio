@@ -456,12 +456,18 @@ public final class KeyInspectorSheet extends LinearLayout {
 
         LinearLayout col2 = new LinearLayout(ctx);
         col2.setOrientation(VERTICAL);
-        addLabeledInput(col2, theme.fieldLabel("Display Label", "label"), currentKey.label != null ? currentKey.label : "", new StrSetter() {
-            @Override public void set(String v) {
-                currentKey.label = emptyToNull(v);
-                notifyChange("Edit label");
+        boolean isSpaceKey = "SPACE".equals(currentKey.special);
+        addLabeledInput(
+            col2,
+            theme.fieldLabel(isSpaceKey ? "Spacebar Text (Lang)" : "Display Label", "label"),
+            currentKey.label != null ? currentKey.label : "",
+            new StrSetter() {
+                @Override public void set(String v) {
+                    currentKey.label = emptyToNull(v);
+                    notifyChange(isSpaceKey ? "Edit spacebar label" : "Edit label");
+                }
             }
-        });
+        );
         LayoutParams c2lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         c2lp.rightMargin = theme.dp(6);
         topPair.addView(col2, c2lp);

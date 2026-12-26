@@ -206,6 +206,13 @@ public final class LayoutSettingsView extends LinearLayout {
         lhs.addView(lStrip);
         genBody.addView(lhs);
 
+        addStrInput(genBody, theme.fieldLabel("Spacebar Label (Language Text)", "SPACE.label"), getSpacebarLabel(spec), new Setter() {
+            @Override public void set(String v) {
+                setSpacebarLabel(spec, v);
+                listener.onSpecMutated("Edit spacebar label");
+            }
+        });
+
         addStrInput(genBody, theme.fieldLabel("Suggestion Text Scale (0.1–5.0)", "candidate_text_size_ratio"), String.valueOf(spec.candidateTextSizeRatio), new Setter() {
             @Override public void set(String v) {
                 try {
@@ -1582,6 +1589,47 @@ public final class LayoutSettingsView extends LinearLayout {
         EditText et = theme.editText(parent.getContext(), "", value, true);
         parent.addView(et);
         return et;
+    }
+
+    private static String getSpacebarLabel(LayoutSpec spec) {
+        if (spec == null || spec.rows == null) return "";
+        for (List<KeySpec> row : spec.rows) {
+            if (row == null) continue;
+            for (KeySpec k : row) {
+                if (k != null && "SPACE".equals(k.special) && k.label != null && !k.label.trim().isEmpty()) {
+                    return k.label.trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static void setSpacebarLabel(LayoutSpec spec, String raw) {
+        if (spec == null) return;
+        String val = (raw == null || raw.trim().isEmpty()) ? null : raw.trim();
+        if (spec.rows != null) {
+            for (List<KeySpec> row : spec.rows) {
+                if (row == null) continue;
+                for (KeySpec k : row) {
+                    if (k != null && "SPACE".equals(k.special)) {
+                        k.label = val;
+                    }
+                }
+            }
+        }
+        if (spec.altPages != null) {
+            for (List<List<KeySpec>> pRows : spec.altPages.values()) {
+                if (pRows == null) continue;
+                for (List<KeySpec> row : pRows) {
+                    if (row == null) continue;
+                    for (KeySpec k : row) {
+                        if (k != null && "SPACE".equals(k.special)) {
+                            k.label = val;
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private static String shortClass(String cls) {

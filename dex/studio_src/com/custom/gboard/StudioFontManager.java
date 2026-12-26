@@ -3,9 +3,20 @@ package com.custom.gboard;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.graphics.fonts.Font;
+import android.graphics.fonts.FontFamily;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.OpenableColumns;
+import android.text.Editable;
+import android.text.Spannable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.TextPaint;
+import android.text.TextWatcher;
+import android.text.style.MetricAffectingSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.View;
@@ -18,6 +29,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -70,8 +82,11 @@ public final class StudioFontManager {
     }
 
     private static final Map<String, Typeface> sTypefaceCache = new HashMap<>();
+    private static final Map<String, CmapCoverage> sCoverageCache = new HashMap<>();
+    private static final WeakHashMap<Typeface, CmapCoverage> sTypefaceCoverage = new WeakHashMap<>();
     private static final WeakHashMap<TextView, Typeface> sModifiedTextViews = new WeakHashMap<>();
     private static final WeakHashMap<TextView, float[]> sTextSizeState = new WeakHashMap<>();
+    private static final WeakHashMap<TextView, FallbackTextWatcher> sTextWatchers = new WeakHashMap<>();
     private static final WeakHashMap<View, KeyboardFontPolicy> sKeyboardPolicies = new WeakHashMap<>();
     private static final WeakHashMap<ViewGroup, ChainedHierarchyListener> sHierarchyWatchers = new WeakHashMap<>();
 
@@ -164,16 +179,307 @@ public final class StudioFontManager {
             if (cached != null) return cached;
         }
         try {
-            Typeface loaded = Typeface.createFromFile(f);
+            Typeface loaded = buildTypefaceWithFallback(f);
+            CmapCoverage cov = CmapCoverage.fromFontFile(f);
             if (loaded != null) {
                 synchronized (sTypefaceCache) {
                     sTypefaceCache.put(cacheKey, loaded);
+                    if (cov != null) sCoverageCache.put(cacheKey, cov);
+                }
+                if (cov != null) {
+                    synchronized (sTypefaceCoverage) {
+                        sTypefaceCoverage.put(loaded, cov);
+                    }
                 }
             }
             return loaded;
         } catch (Throwable t) {
             Log.e(TAG, "Failed to load font: " + f.getAbsolutePath(), t);
             return null;
+        }
+    }
+
+    private static Typeface buildTypefaceWithFallback(File f) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            try {
+                Font font = new Font.Builder(f).build();
+                FontFamily family = new FontFamily.Builder(font).build();
+                Typeface built = new Typeface.CustomFallbackBuilder(family)
+                    .setSystemFallback("sans-serif")
+                    .build();
+                if (built != null) return built;
+            } catch (Throwable t) {
+                Log.w(TAG, "CustomFallbackBuilder failed for " + f.getName() + ", falling back to createFromFile", t);
+            }
+        }
+        return Typeface.createFromFile(f);
+    }
+
+    private static CmapCoverage getCoverage(Typeface tf) {
+        if (tf == null) return null;
+        synchronized (sTypefaceCoverage) {
+            return sTypefaceCoverage.get(tf);
+        }
+    }
+
+    private static boolean isPrivateUseCodePoint(int cp) {
+        return (cp >= 0xE000 && cp <= 0xF8FF)
+            || (cp >= 0xF0000 && cp <= 0xFFFFD)
+            || (cp >= 0x100000 && cp <= 0x10FFFD);
+    }
+
+    private static boolean isNeutralWhitespace(int cp) {
+        return cp == ' ' || cp == '\t' || cp == '\n' || cp == '\r' || cp == '\u00A0';
+    }
+
+    private static final class StudioTypefaceSpan extends MetricAffectingSpan {
+        final Typeface tf;
+
+        StudioTypefaceSpan(Typeface tf) {
+            this.tf = tf;
+        }
+
+        @Override public void updateDrawState(TextPaint ds) {
+            apply(ds);
+        }
+
+        @Override public void updateMeasureState(TextPaint paint) {
+            apply(paint);
+        }
+
+        private void apply(Paint p) {
+            if (tf != null) p.setTypeface(tf);
+        }
+    }
+
+    private static final class FallbackTextWatcher implements TextWatcher {
+        final TextView tv;
+        volatile Typeface origTf;
+        volatile Typeface targetTf;
+        volatile CmapCoverage cov;
+        volatile boolean active;
+        boolean updating;
+
+        FallbackTextWatcher(TextView tv) {
+            this.tv = tv;
+        }
+
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+        @Override public void afterTextChanged(Editable s) {
+            if (!active || updating) return;
+            updating = true;
+            try {
+                applyTypefaceWithFallback(tv, origTf, targetTf, cov, false);
+            } finally {
+                updating = false;
+            }
+        }
+    }
+
+    private static final class CmapCoverage {
+        final int[] starts;
+        final int[] ends;
+
+        CmapCoverage(int[] starts, int[] ends) {
+            this.starts = starts;
+            this.ends = ends;
+        }
+
+        boolean hasCodePoint(int cp) {
+            int lo = 0;
+            int hi = starts.length - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                if (cp < starts[mid]) hi = mid - 1;
+                else if (cp > ends[mid]) lo = mid + 1;
+                else return true;
+            }
+            return false;
+        }
+
+        static CmapCoverage fromFontFile(File f) {
+            try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+                long len = raf.length();
+                if (len < 12) return null;
+                int sfntOffset = 0;
+                int tag0 = raf.readInt();
+                if (tag0 == 0x74746366) { // 'ttcf'
+                    raf.seek(8);
+                    int numFonts = raf.readInt();
+                    if (numFonts <= 0) return null;
+                    sfntOffset = raf.readInt();
+                    if (sfntOffset < 0 || sfntOffset + 12 > len) return null;
+                }
+                raf.seek(sfntOffset + 4L);
+                int numTables = raf.readUnsignedShort();
+                raf.seek(sfntOffset + 12L);
+                int cmapOff = -1;
+                int cmapLen = 0;
+                for (int i = 0; i < numTables; i++) {
+                    if (raf.getFilePointer() + 16 > len) break;
+                    int tTag = raf.readInt();
+                    raf.skipBytes(4); // checksum
+                    int off = raf.readInt();
+                    int tLen = raf.readInt();
+                    if (tTag == 0x636D6170) { // 'cmap'
+                        cmapOff = off;
+                        cmapLen = tLen;
+                        break;
+                    }
+                }
+                if (cmapOff < 0 || cmapLen < 4 || (long) cmapOff + cmapLen > len) return null;
+                byte[] cmap = new byte[cmapLen];
+                raf.seek(cmapOff);
+                raf.readFully(cmap);
+
+                int numSub = u16(cmap, 2);
+                int sub12 = -1;
+                int sub4 = -1;
+                for (int i = 0; i < numSub; i++) {
+                    int rec = 4 + i * 8;
+                    if (rec + 8 > cmap.length) break;
+                    int platform = u16(cmap, rec);
+                    int encoding = u16(cmap, rec + 2);
+                    int sOff = s32(cmap, rec + 4);
+                    if (sOff < 0 || sOff + 4 > cmap.length) continue;
+                    int fmt = u16(cmap, sOff);
+                    boolean unicodePlatform = (platform == 0) || (platform == 3 && (encoding == 1 || encoding == 10));
+                    if (!unicodePlatform) continue;
+                    if (fmt == 12 && (platform == 0 || encoding == 10)) {
+                        sub12 = sOff;
+                    } else if (fmt == 4 && sub4 < 0) {
+                        sub4 = sOff;
+                    }
+                }
+                if (sub12 >= 0) {
+                    CmapCoverage c12 = parseFormat12(cmap, sub12);
+                    if (c12 != null && c12.starts.length > 0) return c12;
+                }
+                if (sub4 >= 0) {
+                    CmapCoverage c4 = parseFormat4(cmap, sub4);
+                    if (c4 != null && c4.starts.length > 0) return c4;
+                }
+                return null;
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+
+        private static CmapCoverage parseFormat12(byte[] d, int off) {
+            if (off + 16 > d.length) return null;
+            int nGroups = s32(d, off + 12);
+            if (nGroups <= 0 || nGroups > 200000) return null;
+            ArrayList<int[]> ranges = new ArrayList<>(Math.min(nGroups, 1024));
+            int p = off + 16;
+            for (int i = 0; i < nGroups; i++) {
+                if (p + 12 > d.length) break;
+                long s = u32(d, p);
+                long e = u32(d, p + 4);
+                long startGid = u32(d, p + 8);
+                p += 12;
+                if (s > e || s > 0x10FFFFL) continue;
+                if (e > 0x10FFFFL) e = 0x10FFFFL;
+                if (startGid == 0L) {
+                    s++;
+                    if (s > e) continue;
+                }
+                ranges.add(new int[] {(int) s, (int) e});
+            }
+            return compactRanges(ranges);
+        }
+
+        private static CmapCoverage parseFormat4(byte[] d, int off) {
+            if (off + 16 > d.length) return null;
+            int segCount = u16(d, off + 6) / 2;
+            if (segCount <= 0) return null;
+            int endOff = off + 14;
+            int startOff = endOff + segCount * 2 + 2;
+            int deltaOff = startOff + segCount * 2;
+            int rangeOff = deltaOff + segCount * 2;
+            if (rangeOff + segCount * 2 > d.length) return null;
+            ArrayList<int[]> ranges = new ArrayList<>();
+            for (int i = 0; i < segCount; i++) {
+                int endC = u16(d, endOff + i * 2);
+                int startC = u16(d, startOff + i * 2);
+                if (startC == 0xFFFF && endC == 0xFFFF) break;
+                if (startC > endC) continue;
+                int idDelta = (short) u16(d, deltaOff + i * 2);
+                int idRO = u16(d, rangeOff + i * 2);
+                if (idRO == 0) {
+                    int runStart = -1;
+                    for (int c = startC; c <= endC; c++) {
+                        int gid = (c + idDelta) & 0xFFFF;
+                        if (gid != 0) {
+                            if (runStart < 0) runStart = c;
+                        } else if (runStart >= 0) {
+                            ranges.add(new int[] {runStart, c - 1});
+                            runStart = -1;
+                        }
+                    }
+                    if (runStart >= 0) ranges.add(new int[] {runStart, endC});
+                } else {
+                    int runStart = -1;
+                    for (int c = startC; c <= endC; c++) {
+                        int gOff = rangeOff + i * 2 + idRO + (c - startC) * 2;
+                        int gid = 0;
+                        if (gOff >= 0 && gOff + 2 <= d.length) {
+                            gid = u16(d, gOff);
+                            if (gid != 0) gid = (gid + idDelta) & 0xFFFF;
+                        }
+                        if (gid != 0) {
+                            if (runStart < 0) runStart = c;
+                        } else if (runStart >= 0) {
+                            ranges.add(new int[] {runStart, c - 1});
+                            runStart = -1;
+                        }
+                    }
+                    if (runStart >= 0) ranges.add(new int[] {runStart, endC});
+                }
+            }
+            return compactRanges(ranges);
+        }
+
+        private static CmapCoverage compactRanges(ArrayList<int[]> raw) {
+            if (raw.isEmpty()) return null;
+            Collections.sort(raw, new Comparator<int[]>() {
+                @Override public int compare(int[] a, int[] b) {
+                    return Integer.compare(a[0], b[0]);
+                }
+            });
+            ArrayList<int[]> merged = new ArrayList<>(raw.size());
+            int[] cur = new int[] {raw.get(0)[0], raw.get(0)[1]};
+            for (int i = 1; i < raw.size(); i++) {
+                int[] nx = raw.get(i);
+                if (nx[0] <= cur[1] + 1) {
+                    if (nx[1] > cur[1]) cur[1] = nx[1];
+                } else {
+                    merged.add(cur);
+                    cur = new int[] {nx[0], nx[1]};
+                }
+            }
+            merged.add(cur);
+            int[] s = new int[merged.size()];
+            int[] e = new int[merged.size()];
+            for (int i = 0; i < merged.size(); i++) {
+                s[i] = merged.get(i)[0];
+                e[i] = merged.get(i)[1];
+            }
+            return new CmapCoverage(s, e);
+        }
+
+        private static int u16(byte[] d, int off) {
+            return ((d[off] & 0xFF) << 8) | (d[off + 1] & 0xFF);
+        }
+
+        private static int s32(byte[] d, int off) {
+            return ((d[off] & 0xFF) << 24) | ((d[off + 1] & 0xFF) << 16)
+                | ((d[off + 2] & 0xFF) << 8) | (d[off + 3] & 0xFF);
+        }
+
+        private static long u32(byte[] d, int off) {
+            return s32(d, off) & 0xFFFFFFFFL;
         }
     }
 
@@ -302,7 +608,10 @@ public final class StudioFontManager {
             for (String k : sTypefaceCache.keySet()) {
                 if (k.startsWith(prefix)) drop.add(k);
             }
-            for (String k : drop) sTypefaceCache.remove(k);
+            for (String k : drop) {
+                sTypefaceCache.remove(k);
+                sCoverageCache.remove(k);
+            }
         }
         return deleted;
     }
@@ -350,19 +659,29 @@ public final class StudioFontManager {
                     sModifiedTextViews.put(tv, curTf);
                 }
                 Typeface origTf = sModifiedTextViews.get(tv);
+                CmapCoverage cov = getCoverage(customTf);
                 Typeface targetTf = customTf;
                 if (preserveBoldStyle && origTf != null && origTf.isBold() && !customTf.isBold()) {
                     try {
                         targetTf = Typeface.create(customTf, Typeface.BOLD);
+                        if (cov != null && targetTf != null && targetTf != customTf) {
+                            synchronized (sTypefaceCoverage) {
+                                sTypefaceCoverage.put(targetTf, cov);
+                            }
+                        }
                     } catch (Throwable ignored) {
                         targetTf = customTf;
                     }
                 }
-                if (curTf != targetTf) {
-                    tv.setTypeface(targetTf);
-                }
+                applyTypefaceWithFallback(tv, origTf, targetTf, cov, true);
             } else if (sModifiedTextViews.containsKey(tv)) {
                 Typeface origTf = sModifiedTextViews.remove(tv);
+                FallbackTextWatcher w;
+                synchronized (sTextWatchers) {
+                    w = sTextWatchers.get(tv);
+                }
+                if (w != null) w.active = false;
+                stripStudioTypefaceSpans(tv);
                 if (tv.getTypeface() != origTf) {
                     tv.setTypeface(origTf);
                 }
@@ -390,6 +709,151 @@ public final class StudioFontManager {
                 }
                 state[1] = tv.getTextSize();
             }
+        }
+    }
+
+    private static void applyTypefaceWithFallback(
+        TextView tv,
+        Typeface origTf,
+        Typeface targetTf,
+        CmapCoverage cov,
+        boolean attachWatcher
+    ) {
+        CharSequence cs = tv.getText();
+        boolean hasText = cs != null && cs.length() > 0;
+        if (attachWatcher && (cov != null || hasPrivateUse(cs))) {
+            FallbackTextWatcher w;
+            synchronized (sTextWatchers) {
+                w = sTextWatchers.get(tv);
+                if (w == null) {
+                    w = new FallbackTextWatcher(tv);
+                    sTextWatchers.put(tv, w);
+                    tv.addTextChangedListener(w);
+                }
+            }
+            w.origTf = origTf;
+            w.targetTf = targetTf;
+            w.cov = cov;
+            w.active = true;
+        }
+
+        if (!hasText) {
+            if (tv.getTypeface() != targetTf) tv.setTypeface(targetTf);
+            return;
+        }
+
+        if (cov == null) {
+            if (hasPrivateUse(cs)) {
+                stripStudioTypefaceSpans(tv);
+                if (tv.getTypeface() != origTf) tv.setTypeface(origTf);
+            } else {
+                stripStudioTypefaceSpans(tv);
+                if (tv.getTypeface() != targetTf) tv.setTypeface(targetTf);
+            }
+            return;
+        }
+
+        int len = cs.length();
+        boolean anySupported = false;
+        boolean anyMissing = false;
+        for (int i = 0; i < len; ) {
+            int cp = Character.codePointAt(cs, i);
+            int step = Character.charCount(cp);
+            if (!isNeutralWhitespace(cp)) {
+                if (!isPrivateUseCodePoint(cp) && cov.hasCodePoint(cp)) {
+                    anySupported = true;
+                } else {
+                    anyMissing = true;
+                }
+            }
+            i += step;
+        }
+
+        if (!anyMissing) {
+            stripStudioTypefaceSpans(tv);
+            if (tv.getTypeface() != targetTf) tv.setTypeface(targetTf);
+            return;
+        }
+        if (!anySupported) {
+            stripStudioTypefaceSpans(tv);
+            if (tv.getTypeface() != origTf) tv.setTypeface(origTf);
+            return;
+        }
+
+        if (tv.getTypeface() != origTf) tv.setTypeface(origTf);
+        SpannableString sp = (cs instanceof SpannableString) ? (SpannableString) cs : new SpannableString(cs);
+        boolean changed = !(cs instanceof Spanned);
+        if (cs instanceof Spanned) {
+            StudioTypefaceSpan[] oldSpans = ((Spanned) cs).getSpans(0, len, StudioTypefaceSpan.class);
+            if (oldSpans != null && oldSpans.length > 0) {
+                for (StudioTypefaceSpan s : oldSpans) sp.removeSpan(s);
+                changed = true;
+            }
+        }
+        int runStart = -1;
+        boolean runSup = false;
+        for (int i = 0; i < len; ) {
+            int cp = Character.codePointAt(cs, i);
+            int step = Character.charCount(cp);
+            boolean sup = isNeutralWhitespace(cp) ? runSup : (!isPrivateUseCodePoint(cp) && cov.hasCodePoint(cp));
+            if (runStart < 0) {
+                runStart = i;
+                runSup = sup;
+            } else if (sup != runSup) {
+                sp.setSpan(new StudioTypefaceSpan(runSup ? targetTf : origTf), runStart, i, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                runStart = i;
+                runSup = sup;
+                changed = true;
+            }
+            i += step;
+        }
+        if (runStart >= 0) {
+            sp.setSpan(new StudioTypefaceSpan(runSup ? targetTf : origTf), runStart, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            changed = true;
+        }
+        if (changed) {
+            FallbackTextWatcher w;
+            synchronized (sTextWatchers) {
+                w = sTextWatchers.get(tv);
+            }
+            if (w != null) w.updating = true;
+            try {
+                tv.setText(sp, TextView.BufferType.SPANNABLE);
+            } finally {
+                if (w != null) w.updating = false;
+            }
+        }
+    }
+
+    private static boolean hasPrivateUse(CharSequence cs) {
+        if (cs == null) return false;
+        for (int i = 0; i < cs.length(); ) {
+            int cp = Character.codePointAt(cs, i);
+            if (isPrivateUseCodePoint(cp)) return true;
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static void stripStudioTypefaceSpans(TextView tv) {
+        CharSequence cs = tv.getText();
+        if (!(cs instanceof Spanned)) return;
+        StudioTypefaceSpan[] spans = ((Spanned) cs).getSpans(0, cs.length(), StudioTypefaceSpan.class);
+        if (spans == null || spans.length == 0) return;
+        FallbackTextWatcher w;
+        synchronized (sTextWatchers) {
+            w = sTextWatchers.get(tv);
+        }
+        if (w != null) w.updating = true;
+        try {
+            if (cs instanceof Spannable) {
+                Spannable sp = (Spannable) cs;
+                for (StudioTypefaceSpan s : spans) sp.removeSpan(s);
+            } else {
+                tv.setText(cs.toString());
+            }
+        } finally {
+            if (w != null) w.updating = false;
         }
     }
 

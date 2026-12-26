@@ -809,6 +809,7 @@ public final class KeyboardCanvasView extends LinearLayout {
             return (k.label != null && !k.label.isEmpty()) ? k.label : "Studio";
         }
         if ("SPACE".equals(k.special)) {
+            if (k.label != null && !k.label.trim().isEmpty()) return k.label.trim();
             String lang = (spec != null && spec.language != null && !spec.language.isEmpty()) ? spec.language : "en";
             return lang + " • Space";
         }
