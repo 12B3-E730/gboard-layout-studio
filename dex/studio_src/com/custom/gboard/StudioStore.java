@@ -70,6 +70,10 @@ public final class StudioStore {
         return new File(storageCtx.getFilesDir(), DIR_STUDIO);
     }
 
+    public static File getRootDir(Context ctx) {
+        return resolveRootDir(ctx);
+    }
+
     private static File getLayoutsDir(Context ctx) {
         File d = new File(resolveRootDir(ctx), DIR_LAYOUTS);
         if (!d.exists()) d.mkdirs();
@@ -257,6 +261,10 @@ public final class StudioStore {
     private static String optStr(JSONObject o, String k, String def) {
         if (o == null || !o.has(k) || o.isNull(k)) return def;
         return o.optString(k, def);
+    }
+
+    public static synchronized void saveIndexRaw(Context ctx, StudioIndex idx) {
+        saveIndex(ctx, idx);
     }
 
     private static synchronized void saveIndex(Context ctx, StudioIndex idx) {
@@ -660,6 +668,59 @@ public final class StudioStore {
         } catch (Throwable ignored) {}
     }
 
+    public static Map<String, Object> exportPrefsSnapshot(Context ctx) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (ctx == null) return out;
+        try {
+            android.content.SharedPreferences sp = ctx.getSharedPreferences("gl_studio_prefs", Context.MODE_PRIVATE);
+            Map<String, ?> all = sp.getAll();
+            if (all != null) {
+                for (Map.Entry<String, ?> en : all.entrySet()) {
+                    String k = en.getKey();
+                    Object v = en.getValue();
+                    if (k == null || v == null) continue;
+                    if (v instanceof Boolean || v instanceof Integer || v instanceof Long
+                        || v instanceof Float || v instanceof String) {
+                        out.put(k, v);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public static void importPrefsSnapshot(Context ctx, Map<String, Object> prefs, boolean overwrite) {
+        if (ctx == null) return;
+        try {
+            android.content.SharedPreferences sp = ctx.getSharedPreferences("gl_studio_prefs", Context.MODE_PRIVATE);
+            android.content.SharedPreferences.Editor ed = sp.edit();
+            if (overwrite) {
+                ed.clear();
+            }
+            if (prefs != null) {
+                for (Map.Entry<String, Object> en : prefs.entrySet()) {
+                    String k = en.getKey();
+                    Object v = en.getValue();
+                    if (k == null || v == null) continue;
+                    if (v instanceof Boolean) {
+                        ed.putBoolean(k, (Boolean) v);
+                    } else if (v instanceof Integer) {
+                        ed.putInt(k, (Integer) v);
+                    } else if (v instanceof Long) {
+                        ed.putLong(k, (Long) v);
+                    } else if (v instanceof Float) {
+                        ed.putFloat(k, (Float) v);
+                    } else if (v instanceof Double) {
+                        ed.putFloat(k, ((Double) v).floatValue());
+                    } else if (v instanceof String) {
+                        ed.putString(k, (String) v);
+                    }
+                }
+            }
+            ed.apply();
+        } catch (Throwable ignored) {}
+    }
+
     public static void saveKeyboardThemeColors(
         Context ctx, boolean night, int boardBg, int charBg, int darkBg, int actionBg, int charText, int funcText
     ) {
@@ -776,7 +837,11 @@ public final class StudioStore {
         return ok;
     }
 
-    private static void notifySubtypesChanged(Context ctx) {
+    public static void syncSubtypes(Context ctx) {
+        notifySubtypesChanged(ctx);
+    }
+
+    public static void notifySubtypesChanged(Context ctx) {
         try {
             Class<?> cls = Class.forName("com.custom.gboard.StudioSubtypeMux");
             cls.getMethod("syncEnabledSubtypes", Context.class).invoke(null, ctx);
@@ -818,9 +883,138 @@ public final class StudioStore {
     }
 
     public static String sanitizeId(String raw) {
-        if (raw == null || raw.trim().isEmpty()) return "layout";
-        String clean = raw.trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_").replaceAll("^_+|_+$", "");
-        return clean.isEmpty() ? "layout" : clean;
+        return StudioTextUtils.sanitizeAsciiSlug(raw);
+    }
+
+    public static String deriveGroupKey(LayoutSpec spec) {
+        if (spec == null) return "Layout";
+        if (spec.groupTag != null && !spec.groupTag.trim().isEmpty()) {
+            return spec.groupTag.trim();
+        }
+        String disp = spec.displayName != null ? spec.displayName.trim() : "";
+        if (!disp.isEmpty()) {
+            String stripped = disp.replaceAll("(?:\\s*(?:\\([^)]*\\)|\\[[^\\]]*\\])|\\s+-\\s+.*)$", "").trim();
+            if (!stripped.isEmpty()) {
+                return stripped;
+            }
+            return disp;
+        }
+        if (spec.variant != null && !spec.variant.trim().isEmpty()) {
+            return spec.variant.trim();
+        }
+        if (spec.name != null && !spec.name.trim().isEmpty()) {
+            return spec.name.trim();
+        }
+        return "Layout";
+    }
+
+    public static LayoutSpec duplicateAsVariant(LayoutSpec src, List<LayoutSpec> existing) {
+        LayoutSpec copy = (src != null ? src.copy() : buildStarterQwerty());
+        java.util.Set<String> existingNames = new java.util.HashSet<>();
+        java.util.Set<String> existingSlugs = new java.util.HashSet<>();
+        java.util.Set<String> existingIds = new java.util.HashSet<>();
+        if (existing != null) {
+            for (LayoutSpec ls : existing) {
+                if (ls == null) continue;
+                if (ls.displayName != null) existingNames.add(ls.displayName.trim().toLowerCase(Locale.ROOT));
+                if (ls.variant != null) existingSlugs.add(ls.variant.trim());
+                if (ls.name != null) existingSlugs.add(ls.name.trim());
+                if (ls.studioId != null) existingIds.add(ls.studioId.trim());
+            }
+        }
+        if (src != null) {
+            if (src.displayName != null) existingNames.add(src.displayName.trim().toLowerCase(Locale.ROOT));
+            if (src.variant != null) existingSlugs.add(src.variant.trim());
+            if (src.name != null) existingSlugs.add(src.name.trim());
+            if (src.studioId != null) existingIds.add(src.studioId.trim());
+        }
+
+        String baseDisp = (src != null && src.displayName != null && !src.displayName.trim().isEmpty())
+            ? src.displayName.trim()
+            : ((src != null && src.variant != null && !src.variant.trim().isEmpty()) ? src.variant.trim() : "Layout");
+        String newDisp = null;
+
+        java.util.regex.Matcher mDes = java.util.regex.Pattern.compile("^(.*?)\\s*\\(Des([A-Z])\\)$").matcher(baseDisp);
+        java.util.regex.Matcher mNum = java.util.regex.Pattern.compile("^(.*?)\\s*\\((v|Var\\s+|Variant\\s+)(\\d+)\\)$", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(baseDisp);
+        java.util.regex.Matcher mAny = java.util.regex.Pattern.compile("^(.*?)\\s*\\([^)]+\\)$").matcher(baseDisp);
+
+        if (mDes.matches()) {
+            String stem = mDes.group(1).trim();
+            char start = mDes.group(2).charAt(0);
+            for (char ch = (char) (start + 1); ch <= 'Z'; ch++) {
+                String cand = stem + " (Des" + ch + ")";
+                if (!existingNames.contains(cand.toLowerCase(Locale.ROOT))) {
+                    newDisp = cand;
+                    break;
+                }
+            }
+            if (newDisp == null) {
+                int n = 2;
+                while (true) {
+                    String cand = stem + " (Var " + n + ")";
+                    if (!existingNames.contains(cand.toLowerCase(Locale.ROOT))) {
+                        newDisp = cand;
+                        break;
+                    }
+                    n++;
+                }
+            }
+        } else if (mNum.matches()) {
+            String stem = mNum.group(1).trim();
+            String prefix = mNum.group(2);
+            int num = 1;
+            try { num = Integer.parseInt(mNum.group(3)); } catch (NumberFormatException ignored) {}
+            int n = Math.max(2, num + 1);
+            while (true) {
+                String cand = stem + " (" + prefix + n + ")";
+                if (!existingNames.contains(cand.toLowerCase(Locale.ROOT))) {
+                    newDisp = cand;
+                    break;
+                }
+                n++;
+            }
+        } else if (mAny.matches()) {
+            String stem = mAny.group(1).trim();
+            if (stem.isEmpty()) stem = baseDisp;
+            int n = 2;
+            while (true) {
+                String cand = stem + " (Var " + n + ")";
+                if (!existingNames.contains(cand.toLowerCase(Locale.ROOT))) {
+                    newDisp = cand;
+                    break;
+                }
+                n++;
+            }
+        } else {
+            int n = 2;
+            while (true) {
+                String cand = baseDisp + " (v" + n + ")";
+                if (!existingNames.contains(cand.toLowerCase(Locale.ROOT))) {
+                    newDisp = cand;
+                    break;
+                }
+                n++;
+            }
+        }
+
+        String baseSlug = StudioTextUtils.sanitizeAsciiSlug(newDisp);
+        String newSlug = baseSlug;
+        int suffix = 2;
+        while (existingSlugs.contains(newSlug)) {
+            newSlug = baseSlug + "_" + suffix;
+            suffix++;
+        }
+        String newId = generateId(newSlug);
+        while (existingIds.contains(newId)) {
+            newId = generateId(newSlug);
+        }
+
+        copy.displayName = newDisp;
+        copy.variant = newSlug;
+        copy.name = newSlug;
+        copy.studioId = newId;
+        copy.updatedAtMs = System.currentTimeMillis();
+        return copy;
     }
 
     public static LayoutSpec buildStarterProgrammerColemak() {

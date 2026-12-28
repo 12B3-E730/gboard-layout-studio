@@ -1701,6 +1701,21 @@
 .end method
 
 .method public static cloneImeDefVariantWithPrime(Lcom/google/android/libraries/inputmethod/metadata/ImeDef;Ljava/lang/String;IIZ)Lcom/google/android/libraries/inputmethod/metadata/ImeDef;
+    .locals 7
+
+    move-object v0, p0
+    move-object v1, p1
+    move v2, p2
+    move v3, p3
+    move v4, p4
+    const/4 v5, 0x0
+    const/4 v6, 0x0
+    invoke-static/range {v0 .. v6}, Lcom/custom/gboard/GboardBridge;->cloneImeDefVariantWithPrimeAndFlags(Lcom/google/android/libraries/inputmethod/metadata/ImeDef;Ljava/lang/String;IIZZZ)Lcom/google/android/libraries/inputmethod/metadata/ImeDef;
+    move-result-object v0
+    return-object v0
+.end method
+
+.method public static cloneImeDefVariantWithPrimeAndFlags(Lcom/google/android/libraries/inputmethod/metadata/ImeDef;Ljava/lang/String;IIZZZ)Lcom/google/android/libraries/inputmethod/metadata/ImeDef;
     .locals 14
 
     if-eqz p0, :ret_null
@@ -1755,6 +1770,23 @@
 
     invoke-static {p0}, Lafrh;->a(Lcom/google/android/libraries/inputmethod/metadata/ImeDef;)Lafrf;
     move-result-object v1
+
+    move/from16 v2, p5
+    move/from16 v3, p6
+    if-eqz v2, :chk_suppress_sug
+    const/4 v4, 0x0
+    iput-boolean v4, v1, Lafrf;->h:Z
+    iput-boolean v4, v1, Lafrf;->j:Z
+
+    :chk_suppress_sug
+    if-eqz v3, :apply_kgd
+    const/4 v4, 0x0
+    iput-boolean v4, v1, Lafrf;->r:Z
+    iput-boolean v4, v1, Lafrf;->h:Z
+    iput-boolean v4, v1, Lafrf;->j:Z
+    iput-boolean v4, v1, Lafrf;->y:Z
+
+    :apply_kgd
     invoke-virtual {v1, v0}, Lafrf;->j(Lcom/google/android/libraries/inputmethod/metadata/KeyboardGroupDef;)V
     invoke-virtual {v1, p1}, Lafrf;->b(Ljava/lang/String;)Lcom/google/android/libraries/inputmethod/metadata/ImeDef;
     move-result-object v0

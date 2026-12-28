@@ -28,15 +28,20 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import com.custom.gboard.StockLayoutImporter;
 import com.custom.gboard.StockLayoutImporter.StockEntry;
+import com.custom.gboard.StudioBackupManager;
+import com.custom.gboard.StudioBackupManager.BackupSummary;
+import com.custom.gboard.StudioBackupManager.RestoreResult;
 import com.custom.gboard.StudioFileProvider;
 import com.custom.gboard.StudioFontManager;
 import com.custom.gboard.StudioFontManager.FontEntry;
+import com.custom.gboard.StudioHistoryStack;
 import com.custom.gboard.StudioJsonCodec;
 import com.custom.gboard.StudioKeyboardController;
 import com.custom.gboard.StudioLayoutModel.KeySpec;
 import com.custom.gboard.StudioLayoutModel.LayoutSpec;
 import com.custom.gboard.StudioStore;
 import com.custom.gboard.StudioSubtypeMux;
+import com.custom.gboard.StudioTextUtils;
 import com.custom.gboard.StudioThemeTokens;
 import com.custom.gboard.StudioValidator;
 import com.custom.gboard.StudioXmlExporter;
@@ -47,7 +52,9 @@ import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -58,6 +65,8 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     private static final int REQ_EXPORT_ZIP = 2003;
     private static final int REQ_EXPORT_MOSHI_JSON = 2004;
     private static final int REQ_IMPORT_FONT = 2005;
+    private static final int REQ_BACKUP_ZIP = 2006;
+    private static final int REQ_RESTORE_ZIP = 2007;
     private static final float[] FONT_SCALE_PRESETS = {0.80f, 0.90f, 1.00f, 1.10f, 1.20f, 1.35f};
 
     private static final String STATE_EDITING_DRAFT = "state_editing_draft";
@@ -95,11 +104,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     private boolean dirty = false;
     private boolean sandboxVisible = false;
 
-    private final List<String> undoStack = new ArrayList<>();
-    private final List<String> redoStack = new ArrayList<>();
-    private String lastUndoReason = "";
-    private long lastUndoMs = 0L;
-    private String preMutationJson = "";
+    private final StudioHistoryStack history = new StudioHistoryStack(StudioHistoryStack.DEFAULT_MAX_ENTRIES);
 
     private void applySafeTheme() {
         try {
@@ -186,12 +191,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             this.editingSpec = restored;
             this.dirty = savedDirty;
             this.editorTab = savedTab;
-            this.undoStack.clear();
-            this.redoStack.clear();
             try {
-                this.preMutationJson = StudioJsonCodec.toJsonString(editingSpec, true);
+                this.history.reset(StudioJsonCodec.toJsonString(editingSpec, true));
             } catch (Throwable ignored) {
-                this.preMutationJson = "";
+                this.history.clear();
             }
             canvasView.setSpec(editingSpec);
             bindInspectorToSelection();
@@ -468,6 +471,9 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             @Override public void onBindAutoRule(LayoutSpec spec) {
                 showAutoRuleDialog(spec);
             }
+            @Override public void onEditAutoRule(String ruleKey, String studioId) {
+                showEditAutoRuleDialog(ruleKey, studioId);
+            }
             @Override public void onRemoveAutoRule(String ruleKey) {
                 StudioStore.setAutoRule(LayoutStudioActivity.this, ruleKey, null);
                 refreshHome();
@@ -509,6 +515,16 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
                 StudioStore.saveLayout(LayoutStudioActivity.this, copy);
                 refreshHome();
                 toast("Duplicated as " + copy.displayName);
+            }
+            @Override public void onDuplicateAsVariant(LayoutSpec spec) {
+                LayoutSpec copy = StudioStore.duplicateAsVariant(spec, StudioStore.listLayouts(LayoutStudioActivity.this));
+                if (copy == null) {
+                    toast("Could not create variant copy");
+                    return;
+                }
+                StudioStore.saveLayout(LayoutStudioActivity.this, copy);
+                refreshHome();
+                toast("Created variant '" + copy.displayName + "'");
             }
             @Override public void onDeleteLayout(final LayoutSpec spec) {
                 theme.dialog(LayoutStudioActivity.this, "Delete Layout?")
@@ -685,8 +701,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         dirty = false;
         if (settingsView != null) settingsView.clearRawJsonDirty();
         if (canvasView != null) canvasView.setSpec(null);
-        undoStack.clear();
-        redoStack.clear();
+        history.clear();
         editorSubTabs.setVisibility(View.GONE);
         contentFrame.removeAllViews();
         contentFrame.addView(homeView);
@@ -704,12 +719,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         this.dirty = false;
         this.editorTab = 0;
         if (settingsView != null) settingsView.clearRawJsonDirty();
-        this.undoStack.clear();
-        this.redoStack.clear();
         try {
-            this.preMutationJson = StudioJsonCodec.toJsonString(editingSpec, true);
+            this.history.reset(StudioJsonCodec.toJsonString(editingSpec, true));
         } catch (Throwable ignored) {
-            this.preMutationJson = "";
+            this.history.clear();
         }
         canvasView.setSpec(editingSpec);
         bindInspectorToSelection();
@@ -830,10 +843,12 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         tlp.rightMargin = theme.dp(4);
         topBar.addView(titleCol, tlp);
 
+        boolean canUndo = history.canUndo();
+        boolean canRedo = history.canRedo();
         View undoBtn = theme.iconButton(
             this, "undo", "Undo", 30,
-            undoStack.isEmpty() ? theme.bgSurfaceAlt : theme.accentTonalBg,
-            undoStack.isEmpty() ? theme.textSecondary : theme.accentTonalText,
+            canUndo ? theme.accentTonalBg : theme.bgSurfaceAlt,
+            canUndo ? theme.accentTonalText : theme.textSecondary,
             theme.border,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { performUndo(); }
@@ -841,8 +856,8 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         );
         View redoBtn = theme.iconButton(
             this, "redo", "Redo", 30,
-            redoStack.isEmpty() ? theme.bgSurfaceAlt : theme.accentTonalBg,
-            redoStack.isEmpty() ? theme.textSecondary : theme.accentTonalText,
+            canRedo ? theme.accentTonalBg : theme.bgSurfaceAlt,
+            canRedo ? theme.accentTonalText : theme.textSecondary,
             theme.border,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { performRedo(); }
@@ -876,6 +891,12 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
 
     private void showHomeMenu(View anchor) {
         List<StudioUiTheme.MenuOption> opts = new ArrayList<>();
+        opts.add(new StudioUiTheme.MenuOption("export", "Backup All (.zip)", false, false, new Runnable() {
+            @Override public void run() { launchBackupAllSaf(); }
+        }));
+        opts.add(new StudioUiTheme.MenuOption("undo", "Restore All (.zip)", false, false, new Runnable() {
+            @Override public void run() { launchRestoreAllSaf(); }
+        }));
         opts.add(new StudioUiTheme.MenuOption("info", "Tutorial", false, false, new Runnable() {
             @Override public void run() { showGuide(0); }
         }));
@@ -1029,6 +1050,144 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             .show();
     }
 
+    private void showEditAutoRuleDialog(final String oldRuleKey, final String currentStudioId) {
+        final List<LayoutSpec> layouts = StudioStore.listLayouts(this);
+        if (layouts.isEmpty()) {
+            toast("No layouts available");
+            return;
+        }
+        final String[] selectedId = new String[] { currentStudioId != null ? currentStudioId : "" };
+        boolean foundTarget = false;
+        for (LayoutSpec s : layouts) {
+            if (selectedId[0].equals(s.studioId)) {
+                foundTarget = true;
+                break;
+            }
+        }
+        if (!foundTarget) {
+            selectedId[0] = layouts.get(0).studioId;
+        }
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        box.addView(theme.label(this, "Rule Key (type:... or pkg:...)", 12f, true, theme.textSecondary));
+        final EditText keyEt = theme.editText(this, "e.g. type:email or pkg:com.termux", oldRuleKey != null ? oldRuleKey : "", true);
+        LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        klp.topMargin = theme.dp(4);
+        box.addView(keyEt, klp);
+
+        HorizontalScrollView presetScroll = new HorizontalScrollView(this);
+        presetScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] presetKeys = {
+            "type:number", "type:phone", "type:email", "type:uri", "type:password", "type:multiline"
+        };
+        for (final String pk : presetKeys) {
+            TextView chip = theme.pillButton(this, pk.substring("type:".length()), pk.equals(oldRuleKey));
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    keyEt.setText(pk);
+                    keyEt.setSelection(pk.length());
+                }
+            });
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = theme.dp(5);
+            presetRow.addView(chip, clp);
+        }
+        presetScroll.addView(presetRow);
+        LinearLayout.LayoutParams pslp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pslp.topMargin = theme.dp(8);
+        pslp.bottomMargin = theme.dp(10);
+        box.addView(presetScroll, pslp);
+
+        box.addView(theme.label(this, "Target Layout", 12f, true, theme.textSecondary));
+        final LinearLayout targetList = new LinearLayout(this);
+        targetList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tllp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tllp.topMargin = theme.dp(4);
+        box.addView(targetList, tllp);
+
+        final Runnable[] renderTargets = new Runnable[1];
+        renderTargets[0] = new Runnable() {
+            @Override public void run() {
+                targetList.removeAllViews();
+                for (final LayoutSpec s : layouts) {
+                    boolean sel = s.studioId != null && s.studioId.equals(selectedId[0]);
+                    LinearLayout row = new LinearLayout(LayoutStudioActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setBackground(theme.roundRect(
+                        sel ? theme.accentTonalBg : theme.bgSurface,
+                        10f,
+                        sel ? theme.accent : theme.border,
+                        sel ? 1.3f : 0.7f
+                    ));
+                    row.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.bottomMargin = theme.dp(5);
+
+                    LinearLayout col = new LinearLayout(LayoutStudioActivity.this);
+                    col.setOrientation(LinearLayout.VERTICAL);
+                    String t = (s.displayName != null && !s.displayName.isEmpty()) ? s.displayName : s.variant;
+                    col.addView(theme.label(LayoutStudioActivity.this, t + (sel ? "  \u2713" : ""), 13f, sel,
+                        sel ? theme.accentTonalText : theme.textPrimary));
+                    col.addView(theme.label(LayoutStudioActivity.this, s.language + " \u2022 " + s.variant, 11f, false, theme.textSecondary));
+                    row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                    row.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            selectedId[0] = s.studioId;
+                            renderTargets[0].run();
+                        }
+                    });
+                    targetList.addView(row, rlp);
+                }
+            }
+        };
+        renderTargets[0].run();
+
+        theme.dialog(this, "Edit Auto-Switch Rule")
+            .setIcon("tune")
+            .setView(box)
+            .setPositiveButton("Save Rule", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    String newKey = keyEt.getText() != null ? keyEt.getText().toString().trim() : "";
+                    if (newKey.isEmpty()) {
+                        toast("Rule key cannot be empty");
+                        return;
+                    }
+                    if (!newKey.equals(oldRuleKey) && !newKey.startsWith("type:") && !newKey.startsWith("pkg:")) {
+                        newKey = "pkg:" + newKey;
+                    }
+                    if (selectedId[0] == null || selectedId[0].isEmpty()) {
+                        toast("Select a target layout");
+                        return;
+                    }
+                    if (oldRuleKey != null && !oldRuleKey.equals(newKey)) {
+                        StudioStore.setAutoRule(LayoutStudioActivity.this, oldRuleKey, null);
+                    }
+                    StudioStore.setAutoRule(LayoutStudioActivity.this, newKey, selectedId[0]);
+                    refreshHome();
+                    String targetName = selectedId[0];
+                    for (LayoutSpec s : layouts) {
+                        if (selectedId[0].equals(s.studioId)) {
+                            targetName = (s.displayName != null && !s.displayName.isEmpty()) ? s.displayName : s.variant;
+                            break;
+                        }
+                    }
+                    toast("Auto-rule updated: " + newKey + " -> " + targetName);
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
     private void StudioKeyboardControllerLiveRestart() {
         if (sandboxVisible && sandboxEdit != null) {
             InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -1039,30 +1198,22 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private void recordMutation(String reason) {
-        long now = System.currentTimeMillis();
-        if (!preMutationJson.isEmpty()) {
-            if (undoStack.isEmpty() || !reason.equals(lastUndoReason) || (now - lastUndoMs) > 1200L) {
-                undoStack.add(preMutationJson);
-                if (undoStack.size() > 40) undoStack.remove(0);
-            }
+        if (editingSpec != null) {
+            try {
+                history.record(StudioJsonCodec.toJsonString(editingSpec, true), reason);
+            } catch (Throwable ignored) {}
         }
-        try {
-            preMutationJson = StudioJsonCodec.toJsonString(editingSpec, true);
-        } catch (Throwable ignored) {}
-        redoStack.clear();
-        lastUndoReason = reason;
-        lastUndoMs = now;
         dirty = true;
         renderTopBar();
     }
 
     private void performUndo() {
-        if (undoStack.isEmpty() || editingSpec == null) return;
+        if (!history.canUndo() || editingSpec == null) return;
         try {
-            redoStack.add(StudioJsonCodec.toJsonString(editingSpec, true));
-            String prev = undoStack.remove(undoStack.size() - 1);
+            String prev = history.undo();
+            if (prev == null || prev.isEmpty()) return;
             editingSpec = StudioJsonCodec.fromJsonString(prev);
-            preMutationJson = prev;
+            if (settingsView != null) settingsView.clearRawJsonDirty();
             dirty = true;
             renderTopBar();
             applyEditorTab(editorTab);
@@ -1070,12 +1221,12 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private void performRedo() {
-        if (redoStack.isEmpty() || editingSpec == null) return;
+        if (!history.canRedo() || editingSpec == null) return;
         try {
-            undoStack.add(StudioJsonCodec.toJsonString(editingSpec, true));
-            String next = redoStack.remove(redoStack.size() - 1);
+            String next = history.redo();
+            if (next == null || next.isEmpty()) return;
             editingSpec = StudioJsonCodec.fromJsonString(next);
-            preMutationJson = next;
+            if (settingsView != null) settingsView.clearRawJsonDirty();
             dirty = true;
             renderTopBar();
             applyEditorTab(editorTab);
@@ -1380,6 +1531,240 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         i.setType("application/zip");
         i.putExtra(Intent.EXTRA_TITLE, safeSlug(spec) + "_glt_bundle.zip");
         safeStartActivityForResult(i, REQ_EXPORT_ZIP, "No document picker app found", true, false);
+    }
+
+    private void launchBackupAllSaf() {
+        String stamp = new SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(new Date());
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/zip");
+        i.putExtra(Intent.EXTRA_TITLE, "gboard_studio_backup_" + stamp + ".zip");
+        safeStartActivityForResult(i, REQ_BACKUP_ZIP, "No document picker app found", false, false);
+    }
+
+    private void launchRestoreAllSaf() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {
+            "application/zip",
+            "application/x-zip-compressed",
+            "application/octet-stream"
+        });
+        safeStartActivityForResult(i, REQ_RESTORE_ZIP, "No document picker app found", false, false);
+    }
+
+    private void startBackupExport(final Uri uri) {
+        final Context appCtx = getApplicationContext();
+        toast("Exporting backup...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String msg;
+                try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                    if (os == null) throw new java.io.IOException("Unable to open destination file");
+                    StudioBackupManager.exportBackup(appCtx, os);
+                    msg = "Backup exported (.zip)";
+                } catch (Throwable t) {
+                    msg = "Backup failed: " + t.getMessage();
+                }
+                final String finalMsg = msg;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (!isFinishing() && !isDestroyed()) {
+                            toast(finalMsg);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void startRestoreInspect(final Uri uri) {
+        final Context appCtx = getApplicationContext();
+        toast("Inspecting backup...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                File tmp = null;
+                try {
+                    tmp = File.createTempFile("studio_restore_", ".zip", getCacheDir());
+                    byte[] buf = new byte[8192];
+                    try (InputStream is = getContentResolver().openInputStream(uri);
+                         OutputStream os = new FileOutputStream(tmp)) {
+                        if (is == null) throw new java.io.IOException("Unable to open selected file");
+                        int n;
+                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                    }
+                    final BackupSummary summary = StudioBackupManager.inspectBackup(appCtx, tmp);
+                    final File inspectedTmp = tmp;
+                    tmp = null;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (isFinishing() || isDestroyed()) {
+                                deleteQuietly(inspectedTmp);
+                                return;
+                            }
+                            showRestoreInspectResult(inspectedTmp, summary);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    deleteQuietly(tmp);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (!isFinishing() && !isDestroyed()) {
+                                theme.dialog(LayoutStudioActivity.this, "Invalid Backup File")
+                                    .setIcon("info")
+                                    .setDestructive(true)
+                                    .setMessage("Could not inspect backup: " + t.getMessage())
+                                    .setPositiveButton("Close", null)
+                                    .show();
+                            }
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void showRestoreInspectResult(final File tmp, final BackupSummary summary) {
+        if (summary == null || !summary.isValid()) {
+            deleteQuietly(tmp);
+            StringBuilder sb = new StringBuilder();
+            if (summary != null && summary.errors != null) {
+                for (String err : summary.errors) {
+                    if (err == null || err.isEmpty()) continue;
+                    if (sb.length() > 0) sb.append("\n");
+                    sb.append("\u2022 ").append(err);
+                }
+            }
+            if (sb.length() == 0) {
+                sb.append("The selected archive is not a valid Gboard Studio backup.");
+            }
+            theme.dialog(this, "Invalid Backup Archive")
+                .setIcon("info")
+                .setDestructive(true)
+                .setMessage(sb.toString())
+                .setPositiveButton("Close", null)
+                .show();
+            return;
+        }
+
+        StringBuilder msg = new StringBuilder();
+        msg.append("Schema v").append(summary.schemaVersion).append("\n\n");
+        msg.append("\u2022 Layouts: ").append(summary.layoutCount).append("\n");
+        msg.append("\u2022 Fonts: ").append(summary.fontCount).append("\n");
+        msg.append("\u2022 Auto-rules: ").append(summary.autoRuleCount).append("\n");
+        msg.append("\u2022 Preferences: ").append(summary.hasPrefs ? "included" : "none").append("\n\n");
+        msg.append("Merge keeps existing items not overwritten by the backup. Overwrite All replaces your entire Studio library.");
+
+        try {
+            theme.dialog(this, "Restore Studio Backup?")
+                .setIcon("undo")
+                .setCancelable(false)
+                .setMessage(msg.toString())
+                .setPositiveButton("Merge", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        performRestore(tmp, false);
+                    }
+                })
+                .setNeutralButton("Overwrite All", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        confirmOverwriteRestore(tmp, summary);
+                    }
+                })
+                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        deleteQuietly(tmp);
+                    }
+                })
+                .show();
+        } catch (Throwable t) {
+            deleteQuietly(tmp);
+            toast("Restore dialog failed: " + t.getMessage());
+        }
+    }
+
+    private void confirmOverwriteRestore(final File tmp, BackupSummary summary) {
+        try {
+            theme.dialog(this, "Overwrite Entire Library?")
+                .setIcon("delete")
+                .setDestructive(true)
+                .setCancelable(false)
+                .setMessage("This will permanently replace your current layouts, fonts, auto-rules, and Studio preferences with this backup ("
+                    + summary.layoutCount + " layouts, " + summary.fontCount + " fonts, "
+                    + summary.autoRuleCount + " auto-rules). This cannot be undone.")
+                .setPositiveButton("Overwrite All", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        performRestore(tmp, true);
+                    }
+                })
+                .setNegativeButton("Cancel", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        deleteQuietly(tmp);
+                    }
+                })
+                .show();
+        } catch (Throwable t) {
+            deleteQuietly(tmp);
+            toast("Restore dialog failed: " + t.getMessage());
+        }
+    }
+
+    private void performRestore(final File tmp, final boolean overwrite) {
+        final Context appCtx = getApplicationContext();
+        toast(overwrite ? "Overwriting Studio library..." : "Merging backup...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                RestoreResult res = null;
+                Throwable err = null;
+                try {
+                    res = StudioBackupManager.restoreBackup(appCtx, tmp, overwrite);
+                } catch (Throwable t) {
+                    err = t;
+                } finally {
+                    deleteQuietly(tmp);
+                }
+                final RestoreResult finalRes = res;
+                final Throwable finalErr = err;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing() || isDestroyed()) return;
+                        if (finalErr != null || finalRes == null) {
+                            toast("Restore failed: " + (finalErr != null ? finalErr.getMessage() : "unknown error"));
+                            return;
+                        }
+                        refreshHome();
+                        StudioKeyboardControllerLiveRestart();
+                        String summaryMsg = "Restored " + finalRes.layoutsRestored + " layouts, "
+                            + finalRes.fontsRestored + " fonts, "
+                            + finalRes.autoRulesRestored + " rules (prefs: "
+                            + String.valueOf(finalRes.prefsRestored) + ")";
+                        toast(summaryMsg);
+
+                        StringBuilder warns = new StringBuilder();
+                        if (finalRes.warnings != null) {
+                            for (String w : finalRes.warnings) {
+                                if (w == null || w.isEmpty()) continue;
+                                if (warns.length() > 0) warns.append("\n");
+                                warns.append("\u2022 ").append(w);
+                            }
+                        }
+                        if (warns.length() > 0) {
+                            theme.dialog(LayoutStudioActivity.this, "Restore Completed with Warnings")
+                                .setIcon("info")
+                                .setMessage(summaryMsg + "\n\n" + warns.toString())
+                                .setPositiveButton("OK", null)
+                                .show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static void deleteQuietly(File f) {
+        if (f != null) {
+            try { f.delete(); } catch (Throwable ignored) {}
+        }
     }
 
     private void showHomeFontPickerDialog(final LayoutSpec spec) {
@@ -1709,6 +2094,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             } catch (Throwable t) {
                 toast("Font import failed: " + t.getMessage());
             }
+        } else if (requestCode == REQ_BACKUP_ZIP) {
+            startBackupExport(uri);
+        } else if (requestCode == REQ_RESTORE_ZIP) {
+            startRestoreInspect(uri);
         }
     }
 
@@ -1806,8 +2195,8 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
     }
 
     private static String safeSlug(LayoutSpec s) {
-        String raw = (s.variant != null && !s.variant.isEmpty()) ? s.variant : s.name;
-        if (raw == null || raw.isEmpty()) return "custom_layout";
-        return raw.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]+", "_");
+        String raw = (s != null && s.variant != null && !s.variant.isEmpty()) ? s.variant : (s != null ? s.name : null);
+        String slug = StudioTextUtils.sanitizeAsciiSlug(raw);
+        return (slug == null || slug.isEmpty()) ? "custom_layout" : slug;
     }
 }

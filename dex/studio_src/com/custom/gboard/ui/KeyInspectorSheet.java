@@ -300,12 +300,13 @@ public final class KeyInspectorSheet extends LinearLayout {
             lp.gravity = Gravity.CENTER;
             headerKeyTile.addView(iv, lp);
         } else {
-            String t = currentKey.spacer ? "gap" : currentKey.previewLabel(KeyboardCanvasView.LAYER_SHIFT.equals(activeLayer));
+            String t = currentKey.spacer ? "gap" : resolveHeaderPreviewText();
             TextView tv = theme.label(ctx, t, t.length() > 3 ? 9.5f : 13.5f, true, theme.textPrimary);
             Typeface specTf = StudioFontManager.resolveTypeface(ctx, parentSpec);
             float specFontScale = parentSpec != null ? StudioFontManager.clampScale(parentSpec.fontScale) : 1.0f;
-            if (specTf != null) {
-                StudioFontManager.applyToTextView(tv, specTf, true, specFontScale);
+            float specBaselineOffset = parentSpec != null ? StudioFontManager.clampBaselineOffset(parentSpec.fontBaselineOffset) : 0.0f;
+            if (specTf != null || Math.abs(specFontScale - 1.0f) > 0.005f || Math.abs(specBaselineOffset) > 0.1f) {
+                StudioFontManager.applyToTextView(tv, specTf, true, specFontScale, specBaselineOffset);
             }
             tv.setSingleLine(true);
             tv.setEllipsize(TextUtils.TruncateAt.END);
@@ -358,8 +359,11 @@ public final class KeyInspectorSheet extends LinearLayout {
         LinearLayout track = theme.segmentedTrack(ctx);
         int popCount = (currentKey.popup != null ? currentKey.popup.size() : 0) + (currentKey.gestures != null ? currentKey.gestures.size() : 0);
         int stCount = (currentKey.states != null ? currentKey.states.size() : 0)
-            + (currentKey.shiftChar != null && !currentKey.shiftChar.isEmpty() ? 1 : 0)
-            + (currentKey.altChar != null && !currentKey.altChar.isEmpty() ? 1 : 0);
+            + (hasShiftOverrides() ? 1 : 0)
+            + (hasCapsOverrides() ? 1 : 0)
+            + (hasAltOverrides() ? 1 : 0)
+            + (currentKey.uppercasePopup != null ? 1 : 0)
+            + (currentKey.multiTouch != null ? 1 : 0);
         final List<StudioDynamicBuilder.RuleRef> globalRefs =
             StudioDynamicBuilder.findGlobalRulesTargetingKey(parentSpec, currentKey, curRow, curCol);
         int dynCount = parseInlineDynamicEntries(currentKey.dynamicSpec).size()
@@ -383,8 +387,400 @@ public final class KeyInspectorSheet extends LinearLayout {
         tabStrip.addView(track);
     }
 
+    private boolean isShiftLayer() {
+        return KeyboardCanvasView.LAYER_SHIFT.equals(activeLayer);
+    }
+
+    private boolean isCapsLayer() {
+        return KeyboardCanvasView.LAYER_CAPS.equals(activeLayer);
+    }
+
+    private boolean isAltLayer() {
+        return KeyboardCanvasView.LAYER_ALT.equals(activeLayer);
+    }
+
+    private boolean hasShiftOverrides() {
+        if (currentKey == null) return false;
+        return (currentKey.shiftChar != null && !currentKey.shiftChar.isEmpty())
+            || (currentKey.shiftLabel != null && !currentKey.shiftLabel.isEmpty())
+            || (currentKey.shiftKeycode != null && !currentKey.shiftKeycode.isEmpty())
+            || (currentKey.shiftIntention != null && !currentKey.shiftIntention.isEmpty())
+            || currentKey.shiftPopup != null
+            || currentKey.shiftPopupLabels != null;
+    }
+
+    private boolean hasCapsOverrides() {
+        if (currentKey == null) return false;
+        return (currentKey.capsChar != null && !currentKey.capsChar.isEmpty())
+            || (currentKey.capsLabel != null && !currentKey.capsLabel.isEmpty())
+            || (currentKey.capsKeycode != null && !currentKey.capsKeycode.isEmpty())
+            || (currentKey.capsIntention != null && !currentKey.capsIntention.isEmpty())
+            || currentKey.capsPopup != null
+            || currentKey.capsPopupLabels != null;
+    }
+
+    private boolean hasAltOverrides() {
+        if (currentKey == null) return false;
+        if (currentKey.altChar != null && !currentKey.altChar.isEmpty()) return true;
+        StateLayerSpec alt = currentKey.states.get("ALT");
+        return alt != null && !isStateLayerEmpty(alt);
+    }
+
+    private static boolean isStateLayerEmpty(StateLayerSpec sl) {
+        if (sl == null) return true;
+        return (sl.charVal == null || sl.charVal.isEmpty())
+            && (sl.label == null || sl.label.isEmpty())
+            && (sl.keycode == null || sl.keycode.isEmpty())
+            && (sl.intention == null || sl.intention.isEmpty())
+            && (sl.popup == null)
+            && (sl.popupLabels == null)
+            && (sl.popupKeycode == null || sl.popupKeycode.isEmpty())
+            && (sl.popupIntention == null);
+    }
+
+    private StateLayerSpec getOrCreateAltState() {
+        StateLayerSpec alt = currentKey.states.get("ALT");
+        if (alt == null) {
+            alt = new StateLayerSpec();
+            currentKey.states.put("ALT", alt);
+        }
+        return alt;
+    }
+
+    private void cleanupAltStateIfEmpty() {
+        if (currentKey == null) return;
+        StateLayerSpec alt = currentKey.states.get("ALT");
+        if (alt != null && isStateLayerEmpty(alt)) {
+            currentKey.states.remove("ALT");
+        }
+    }
+
+    private String resolveHeaderPreviewText() {
+        if (currentKey == null) return "";
+        if (isShiftLayer()) {
+            if (currentKey.shiftLabel != null && !currentKey.shiftLabel.isEmpty()) return currentKey.shiftLabel;
+            if (currentKey.shiftChar != null && !currentKey.shiftChar.isEmpty()) return currentKey.shiftChar;
+            return currentKey.previewLabel(true);
+        }
+        if (isCapsLayer()) {
+            if (currentKey.capsLabel != null && !currentKey.capsLabel.isEmpty()) return currentKey.capsLabel;
+            if (currentKey.capsChar != null && !currentKey.capsChar.isEmpty()) return currentKey.capsChar;
+            return currentKey.previewLabel(true);
+        }
+        if (isAltLayer()) {
+            StateLayerSpec alt = currentKey.states.get("ALT");
+            if (alt != null && alt.label != null && !alt.label.isEmpty()) return alt.label;
+            if (currentKey.altChar != null && !currentKey.altChar.isEmpty()) return currentKey.altChar;
+            if (alt != null && alt.charVal != null && !alt.charVal.isEmpty()) return alt.charVal;
+            return currentKey.previewLabel(false);
+        }
+        return currentKey.previewLabel(false);
+    }
+
+    private View buildLayerBanner(String text, String resetLabel, final Runnable onReset) {
+        Context ctx = getContext();
+        LinearLayout banner = new LinearLayout(ctx);
+        banner.setOrientation(HORIZONTAL);
+        banner.setGravity(Gravity.CENTER_VERTICAL);
+        banner.setBackground(theme.roundRect(theme.accentTonalBg, 10f, theme.accent, 0.8f));
+        banner.setPadding(theme.dp(10), theme.dp(6), theme.dp(8), theme.dp(6));
+        TextView msg = theme.label(ctx, text, 11.5f, true, theme.accentTonalText);
+        msg.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        banner.addView(msg);
+        if (resetLabel != null && onReset != null) {
+            TextView rst = theme.actionChip(ctx, "close", resetLabel, false, new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
+                    onReset.run();
+                }
+            });
+            rst.setTextSize(10.5f);
+            rst.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4));
+            LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.leftMargin = theme.dp(6);
+            banner.addView(rst, rlp);
+        }
+        LayoutParams blp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = theme.dp(8);
+        banner.setLayoutParams(blp);
+        return banner;
+    }
+
+    private void resetShiftOverrides() {
+        currentKey.shiftChar = null;
+        currentKey.shiftLabel = null;
+        currentKey.shiftKeycode = null;
+        currentKey.shiftIntention = null;
+        currentKey.shiftPopup = null;
+        currentKey.shiftPopupLabels = null;
+        notifyChange("Reset SHIFT overrides");
+        renderInspector();
+    }
+
+    private void resetCapsOverrides() {
+        currentKey.capsChar = null;
+        currentKey.capsLabel = null;
+        currentKey.capsKeycode = null;
+        currentKey.capsIntention = null;
+        currentKey.capsPopup = null;
+        currentKey.capsPopupLabels = null;
+        notifyChange("Reset CAPS overrides");
+        renderInspector();
+    }
+
+    private void resetAltOverrides() {
+        currentKey.altChar = null;
+        currentKey.states.remove("ALT");
+        notifyChange("Reset ALT overrides");
+        renderInspector();
+    }
+
     private void renderBasicTab() {
         Context ctx = getContext();
+
+        if (isShiftLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing SHIFT layer (blank fields inherit from BASE)",
+                "Reset SHIFT Overrides",
+                new Runnable() { @Override public void run() { resetShiftOverrides(); } }
+            ));
+            if (currentKey.spacer) {
+                tabContent.addView(theme.label(ctx, "Spacer key has no SHIFT output overrides.", 12f, false, theme.textSecondary));
+                return;
+            }
+            LinearLayout topPair = new LinearLayout(ctx);
+            topPair.setOrientation(HORIZONTAL);
+            LinearLayout col1 = new LinearLayout(ctx);
+            col1.setOrientation(VERTICAL);
+            String baseChHint = nonEmpty(currentKey.charVal, "inherit");
+            final EditText shCharEt = addLabeledInputWithHint(col1, theme.fieldLabel("SHIFT Output", "shift_char"),
+                "Base: " + baseChHint, nonEmpty(currentKey.shiftChar, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.shiftChar = emptyToNull(v);
+                        notifyChange("Edit shift_char");
+                    }
+                });
+            LayoutParams c1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            c1lp.rightMargin = theme.dp(6);
+            topPair.addView(col1, c1lp);
+
+            LinearLayout col2 = new LinearLayout(ctx);
+            col2.setOrientation(VERTICAL);
+            String baseLblHint = nonEmpty(currentKey.label, baseChHint);
+            addLabeledInputWithHint(col2, theme.fieldLabel("SHIFT Label", "shift_label"),
+                "Base: " + baseLblHint, nonEmpty(currentKey.shiftLabel, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.shiftLabel = emptyToNull(v);
+                        notifyChange("Edit shift_label");
+                    }
+                });
+            topPair.addView(col2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(topPair);
+
+            LinearLayout kcPair = new LinearLayout(ctx);
+            kcPair.setOrientation(HORIZONTAL);
+            LinearLayout kCol1 = new LinearLayout(ctx);
+            kCol1.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol1, theme.fieldLabel("SHIFT Keycode", "shift_keycode"),
+                "Base: " + nonEmpty(currentKey.keycode, "auto"), nonEmpty(currentKey.shiftKeycode, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.shiftKeycode = emptyToNull(v);
+                        notifyChange("Edit shift_keycode");
+                    }
+                });
+            LayoutParams k1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            k1lp.rightMargin = theme.dp(6);
+            kcPair.addView(kCol1, k1lp);
+
+            LinearLayout kCol2 = new LinearLayout(ctx);
+            kCol2.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol2, theme.fieldLabel("SHIFT Intention", "shift_intention"),
+                "Base: " + nonEmpty(currentKey.intention, "auto"), nonEmpty(currentKey.shiftIntention, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.shiftIntention = emptyToNull(v);
+                        notifyChange("Edit shift_intention");
+                    }
+                });
+            kcPair.addView(kCol2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(kcPair);
+
+            LinearLayout symRow = new LinearLayout(ctx);
+            symRow.setOrientation(HORIZONTAL);
+            symRow.setPadding(0, theme.dp(6), 0, theme.dp(4));
+            symRow.addView(theme.actionChip(ctx, "add", "Insert Symbol / Diacritic (\u25cc)...", false, new OnClickListener() {
+                @Override public void onClick(View v) { showSymbolPickerDialog(shCharEt); }
+            }));
+            tabContent.addView(symRow);
+            return;
+        }
+
+        if (isCapsLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing CAPS layer (blank fields inherit from SHIFT/BASE)",
+                "Reset CAPS Overrides",
+                new Runnable() { @Override public void run() { resetCapsOverrides(); } }
+            ));
+            if (currentKey.spacer) {
+                tabContent.addView(theme.label(ctx, "Spacer key has no CAPS output overrides.", 12f, false, theme.textSecondary));
+                return;
+            }
+            LinearLayout topPair = new LinearLayout(ctx);
+            topPair.setOrientation(HORIZONTAL);
+            LinearLayout col1 = new LinearLayout(ctx);
+            col1.setOrientation(VERTICAL);
+            String shChHint = nonEmpty(currentKey.shiftChar, nonEmpty(currentKey.charVal, "inherit"));
+            final EditText cpCharEt = addLabeledInputWithHint(col1, theme.fieldLabel("CAPS Output", "caps_char"),
+                "Fallback: " + shChHint, nonEmpty(currentKey.capsChar, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.capsChar = emptyToNull(v);
+                        notifyChange("Edit caps_char");
+                    }
+                });
+            LayoutParams c1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            c1lp.rightMargin = theme.dp(6);
+            topPair.addView(col1, c1lp);
+
+            LinearLayout col2 = new LinearLayout(ctx);
+            col2.setOrientation(VERTICAL);
+            String shLblHint = nonEmpty(currentKey.shiftLabel, nonEmpty(currentKey.label, shChHint));
+            addLabeledInputWithHint(col2, theme.fieldLabel("CAPS Label", "caps_label"),
+                "Fallback: " + shLblHint, nonEmpty(currentKey.capsLabel, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.capsLabel = emptyToNull(v);
+                        notifyChange("Edit caps_label");
+                    }
+                });
+            topPair.addView(col2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(topPair);
+
+            LinearLayout kcPair = new LinearLayout(ctx);
+            kcPair.setOrientation(HORIZONTAL);
+            LinearLayout kCol1 = new LinearLayout(ctx);
+            kCol1.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol1, theme.fieldLabel("CAPS Keycode", "caps_keycode"),
+                "Fallback: " + nonEmpty(currentKey.shiftKeycode, nonEmpty(currentKey.keycode, "auto")),
+                nonEmpty(currentKey.capsKeycode, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.capsKeycode = emptyToNull(v);
+                        notifyChange("Edit caps_keycode");
+                    }
+                });
+            LayoutParams k1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            k1lp.rightMargin = theme.dp(6);
+            kcPair.addView(kCol1, k1lp);
+
+            LinearLayout kCol2 = new LinearLayout(ctx);
+            kCol2.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol2, theme.fieldLabel("CAPS Intention", "caps_intention"),
+                "Fallback: " + nonEmpty(currentKey.shiftIntention, nonEmpty(currentKey.intention, "auto")),
+                nonEmpty(currentKey.capsIntention, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.capsIntention = emptyToNull(v);
+                        notifyChange("Edit caps_intention");
+                    }
+                });
+            kcPair.addView(kCol2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(kcPair);
+
+            LinearLayout symRow = new LinearLayout(ctx);
+            symRow.setOrientation(HORIZONTAL);
+            symRow.setPadding(0, theme.dp(6), 0, theme.dp(4));
+            symRow.addView(theme.actionChip(ctx, "add", "Insert Symbol / Diacritic (\u25cc)...", false, new OnClickListener() {
+                @Override public void onClick(View v) { showSymbolPickerDialog(cpCharEt); }
+            }));
+            tabContent.addView(symRow);
+            return;
+        }
+
+        if (isAltLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing ALT layer",
+                "Reset ALT Overrides",
+                new Runnable() { @Override public void run() { resetAltOverrides(); } }
+            ));
+            if (currentKey.spacer) {
+                tabContent.addView(theme.label(ctx, "Spacer key has no ALT output overrides.", 12f, false, theme.textSecondary));
+                return;
+            }
+            StateLayerSpec altSt = currentKey.states.get("ALT");
+            LinearLayout topPair = new LinearLayout(ctx);
+            topPair.setOrientation(HORIZONTAL);
+            LinearLayout col1 = new LinearLayout(ctx);
+            col1.setOrientation(VERTICAL);
+            final EditText altCharEt = addLabeledInputWithHint(col1, theme.fieldLabel("ALT Output", "alt_char"),
+                "e.g. symbol or glyph", nonEmpty(currentKey.altChar, ""), new StrSetter() {
+                    @Override public void set(String v) {
+                        currentKey.altChar = emptyToNull(v);
+                        notifyChange("Edit alt_char");
+                    }
+                });
+            LayoutParams c1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            c1lp.rightMargin = theme.dp(6);
+            topPair.addView(col1, c1lp);
+
+            LinearLayout col2 = new LinearLayout(ctx);
+            col2.setOrientation(VERTICAL);
+            addLabeledInputWithHint(col2, theme.fieldLabel("ALT Label", "states.ALT.label"),
+                "Optional label", altSt != null ? nonEmpty(altSt.label, "") : "", new StrSetter() {
+                    @Override public void set(String v) {
+                        String val = emptyToNull(v);
+                        if (val != null) getOrCreateAltState().label = val;
+                        else {
+                            StateLayerSpec s = currentKey.states.get("ALT");
+                            if (s != null) { s.label = null; cleanupAltStateIfEmpty(); }
+                        }
+                        notifyChange("Edit states.ALT.label");
+                    }
+                });
+            topPair.addView(col2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(topPair);
+
+            LinearLayout kcPair = new LinearLayout(ctx);
+            kcPair.setOrientation(HORIZONTAL);
+            LinearLayout kCol1 = new LinearLayout(ctx);
+            kCol1.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol1, theme.fieldLabel("ALT Keycode", "states.ALT.keycode"),
+                "Optional keycode", altSt != null ? nonEmpty(altSt.keycode, "") : "", new StrSetter() {
+                    @Override public void set(String v) {
+                        String val = emptyToNull(v);
+                        if (val != null) getOrCreateAltState().keycode = val;
+                        else {
+                            StateLayerSpec s = currentKey.states.get("ALT");
+                            if (s != null) { s.keycode = null; cleanupAltStateIfEmpty(); }
+                        }
+                        notifyChange("Edit states.ALT.keycode");
+                    }
+                });
+            LayoutParams k1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            k1lp.rightMargin = theme.dp(6);
+            kcPair.addView(kCol1, k1lp);
+
+            LinearLayout kCol2 = new LinearLayout(ctx);
+            kCol2.setOrientation(VERTICAL);
+            addLabeledInputWithHint(kCol2, theme.fieldLabel("ALT Intention", "states.ALT.intention"),
+                "COMMIT / DECODE", altSt != null ? nonEmpty(altSt.intention, "") : "", new StrSetter() {
+                    @Override public void set(String v) {
+                        String val = emptyToNull(v);
+                        if (val != null) getOrCreateAltState().intention = val;
+                        else {
+                            StateLayerSpec s = currentKey.states.get("ALT");
+                            if (s != null) { s.intention = null; cleanupAltStateIfEmpty(); }
+                        }
+                        notifyChange("Edit states.ALT.intention");
+                    }
+                });
+            kcPair.addView(kCol2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(kcPair);
+
+            LinearLayout symRow = new LinearLayout(ctx);
+            symRow.setOrientation(HORIZONTAL);
+            symRow.setPadding(0, theme.dp(6), 0, theme.dp(4));
+            symRow.addView(theme.actionChip(ctx, "add", "Insert Symbol / Diacritic (\u25cc)...", false, new OnClickListener() {
+                @Override public void onClick(View v) { showSymbolPickerDialog(altCharEt); }
+            }));
+            tabContent.addView(symRow);
+            return;
+        }
 
         // 1. Type & Special Selector Row
         LinearLayout roleRow = new LinearLayout(ctx);
@@ -616,24 +1012,13 @@ public final class KeyInspectorSheet extends LinearLayout {
 
     private void renderLayersTab() {
         Context ctx = getContext();
-        addLabeledInput(tabContent, theme.fieldLabel("Shift Character", "shift_char"), nonEmpty(currentKey.shiftChar, ""), new StrSetter() {
-            @Override public void set(String v) {
-                currentKey.shiftChar = emptyToNull(v);
-                notifyChange("Edit shift_char");
-            }
-        });
-        addLabeledInput(tabContent, theme.fieldLabel("Caps Lock Character", "caps_char"), nonEmpty(currentKey.capsChar, ""), new StrSetter() {
-            @Override public void set(String v) {
-                currentKey.capsChar = emptyToNull(v);
-                notifyChange("Edit caps_char");
-            }
-        });
 
-        // 3-state uppercase_popup toggle
+        // 1. Inheritance flags
+        tabContent.addView(theme.sectionTitle(ctx, "Inheritance Flags"));
         LinearLayout upRow = new LinearLayout(ctx);
         upRow.setOrientation(HORIZONTAL);
         upRow.setGravity(Gravity.CENTER_VERTICAL);
-        upRow.setPadding(0, theme.dp(6), 0, theme.dp(6));
+        upRow.setPadding(0, theme.dp(4), 0, theme.dp(6));
         upRow.addView(theme.label(ctx, theme.fieldLabel("Uppercase Popups", "uppercase_popup") + ": ", 12f, true, theme.textSecondary));
         final String curUp = currentKey.uppercasePopup == null ? "inherit" : (currentKey.uppercasePopup ? "on" : "off");
         String[][] upOpts = {{"inherit", "Inherit"}, {"on", "On"}, {"off", "Off"}};
@@ -654,40 +1039,66 @@ public final class KeyInspectorSheet extends LinearLayout {
         }
         tabContent.addView(upRow);
 
-        boolean hasOptionalLayers = (currentKey.altChar != null && !currentKey.altChar.isEmpty())
-            || currentKey.shiftPopup != null || currentKey.shiftPopupLabels != null
-            || currentKey.capsPopup != null || currentKey.capsPopupLabels != null
-            || KeyboardCanvasView.LAYER_ALT.equals(activeLayer);
-        LinearLayout optBody = new LinearLayout(ctx);
-        optBody.setOrientation(VERTICAL);
-        if (!hasOptionalLayers) {
-            optBody.addView(theme.label(ctx, "No Alt character or Shift/Caps popup overrides set yet.", 11.5f, false, theme.textSecondary));
+        LinearLayout mtRow = new LinearLayout(ctx);
+        mtRow.setOrientation(HORIZONTAL);
+        mtRow.setGravity(Gravity.CENTER_VERTICAL);
+        mtRow.setPadding(0, theme.dp(2), 0, theme.dp(8));
+        mtRow.addView(theme.label(ctx, theme.fieldLabel("Multi-Touch", "multi_touch") + ": ", 12f, true, theme.textSecondary));
+        final String curMt = currentKey.multiTouch == null ? "inherit" : (currentKey.multiTouch ? "on" : "off");
+        for (final String[] opt : upOpts) {
+            TextView p = theme.pillButton(ctx, opt[1], curMt.equals(opt[0]));
+            p.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (isBinding || currentKey == null) return;
+                    if ("inherit".equals(opt[0])) currentKey.multiTouch = null;
+                    else currentKey.multiTouch = "on".equals(opt[0]);
+                    notifyChange("Set multi_touch=" + opt[0]);
+                    renderInspector();
+                }
+            });
+            LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.leftMargin = theme.dp(5);
+            mtRow.addView(p, lp);
         }
-        addLabeledInput(optBody, theme.fieldLabel("Alt Character", "alt_char"), nonEmpty(currentKey.altChar, ""), new StrSetter() {
-            @Override public void set(String v) {
-                currentKey.altChar = emptyToNull(v);
-                notifyChange("Edit alt_char");
-            }
-        });
-        addPopupListCard(optBody, theme.fieldLabel("Shift Popups", "shift_popup"), currentKey.shiftPopup, true, new PopupListSetter() {
-            @Override public void set(List<String> list) { currentKey.shiftPopup = list; }
-        });
-        addPopupListCard(optBody, theme.fieldLabel("Shift Popup Labels", "shift_popup_labels"), currentKey.shiftPopupLabels, true, new PopupListSetter() {
-            @Override public void set(List<String> list) { currentKey.shiftPopupLabels = list; }
-        });
-        addPopupListCard(optBody, theme.fieldLabel("Caps Popups", "caps_popup"), currentKey.capsPopup, true, new PopupListSetter() {
-            @Override public void set(List<String> list) { currentKey.capsPopup = list; }
-        });
-        addPopupListCard(optBody, theme.fieldLabel("Caps Popup Labels", "caps_popup_labels"), currentKey.capsPopupLabels, true, new PopupListSetter() {
-            @Override public void onClickDummy() {}
-            @Override public void set(List<String> list) { currentKey.capsPopupLabels = list; }
-        });
-        LayoutParams oblp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        oblp.topMargin = theme.dp(6);
-        tabContent.addView(theme.collapsibleCard(ctx, "Optional Layer Overrides",
-            hasOptionalLayers ? "Custom Alt / Shift / Caps overrides active" : "Alt Character, Shift/Caps Popups (tap to configure)",
-            hasOptionalLayers, optBody), oblp);
+        tabContent.addView(mtRow);
 
+        // 2. Compact override status summary chips
+        tabContent.addView(theme.divider(ctx));
+        tabContent.addView(theme.sectionTitle(ctx, "Layer Override Status"));
+        HorizontalScrollView statusScroll = new HorizontalScrollView(ctx);
+        statusScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout statusStrip = new LinearLayout(ctx);
+        statusStrip.setOrientation(HORIZONTAL);
+        statusStrip.setPadding(0, theme.dp(2), 0, theme.dp(4));
+        String[][] layerStatuses = {
+            {"SHIFT", hasShiftOverrides() ? "SHIFT: Custom" : "SHIFT: Inherit", hasShiftOverrides() ? "1" : "0"},
+            {"CAPS", hasCapsOverrides() ? "CAPS: Custom" : "CAPS: Inherit", hasCapsOverrides() ? "1" : "0"},
+            {"ALT", hasAltOverrides() ? "ALT: Custom" : "ALT: Inherit", hasAltOverrides() ? "1" : "0"}
+        };
+        for (final String[] st : layerStatuses) {
+            final boolean hasOv = "1".equals(st[2]);
+            TextView chip = theme.badge(ctx, st[1],
+                hasOv ? theme.accentTonalBg : theme.bgSurfaceAlt,
+                hasOv ? theme.accentTonalText : theme.textSecondary);
+            chip.setTextSize(11f);
+            chip.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
+            chip.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    StudioUiTheme.showSnackbar(KeyInspectorSheet.this,
+                        "Select the " + st[0] + " layer tab above the canvas to edit its overrides in General & Popups.");
+                }
+            });
+            LayoutParams slp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.rightMargin = theme.dp(6);
+            statusStrip.addView(chip, slp);
+        }
+        statusScroll.addView(statusStrip);
+        tabContent.addView(statusScroll);
+        tabContent.addView(theme.label(ctx,
+            "Switch the top layer tabs (BASE / SHIFT / CAPS / ALT) to edit outputs, labels, and popups directly in General & Popups.",
+            11.5f, false, theme.textSecondary));
+
+        // 3. Custom state overrides (states.*)
         LinearLayout stHdr = new LinearLayout(ctx);
         stHdr.setOrientation(HORIZONTAL);
         stHdr.setGravity(Gravity.CENTER_VERTICAL);
@@ -726,7 +1137,27 @@ public final class KeyInspectorSheet extends LinearLayout {
     private void renderPopupsAndGesturesTab() {
         final Context ctx = getContext();
 
-        // 5-Way Japanese-Style Cross Flick Pad & Popup Settings
+        if (isShiftLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing SHIFT layer (blank fields inherit from BASE)",
+                "Reset SHIFT Overrides",
+                new Runnable() { @Override public void run() { resetShiftOverrides(); } }
+            ));
+        } else if (isCapsLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing CAPS layer (blank fields inherit from SHIFT/BASE)",
+                "Reset CAPS Overrides",
+                new Runnable() { @Override public void run() { resetCapsOverrides(); } }
+            ));
+        } else if (isAltLayer()) {
+            tabContent.addView(buildLayerBanner(
+                "Editing ALT layer",
+                "Reset ALT Overrides",
+                new Runnable() { @Override public void run() { resetAltOverrides(); } }
+            ));
+        }
+
+        // Visual 5-Way Cross Flick + Center Tap + Long-Press Keypad
         LinearLayout flickCard = theme.card(ctx, 10);
         LayoutParams flp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         flp.bottomMargin = theme.dp(8);
@@ -734,7 +1165,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         LinearLayout fHdr = new LinearLayout(ctx);
         fHdr.setOrientation(HORIZONTAL);
         fHdr.setGravity(Gravity.CENTER_VERTICAL);
-        TextView fTitle = theme.label(ctx, "5-Way Flick Directions", 13f, true, theme.textPrimary);
+        TextView fTitle = theme.label(ctx, "5-Way Popup & Flick Pad", 13f, true, theme.textPrimary);
         fTitle.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         fHdr.addView(fTitle);
         fHdr.addView(theme.actionChip(ctx, "auto_awesome", "Quick Fill 5", false, new OnClickListener() {
@@ -749,7 +1180,7 @@ public final class KeyInspectorSheet extends LinearLayout {
         LinearLayout rowTop = makeCrossRow(ctx);
         rowTop.addView(makeEmptyCrossSlot(ctx), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         rowTop.addView(makeFlickArmTile(ctx, "\u2191 Up", "slide_up"), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        rowTop.addView(makeEmptyCrossSlot(ctx), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+        rowTop.addView(makeLongPressTile(ctx), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
         LinearLayout rowMid = makeCrossRow(ctx);
         rowMid.addView(makeFlickArmTile(ctx, "\u2190 Left", "slide_left"), new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
@@ -869,55 +1300,100 @@ public final class KeyInspectorSheet extends LinearLayout {
         flickCard.addView(ptScroll);
         tabContent.addView(flickCard, flp);
 
-        addPopupListCard(tabContent, theme.fieldLabel("Long-Press Popups", "popup"), currentKey.popup, false, new PopupListSetter() {
-            @Override public void set(List<String> list) { currentKey.popup = list != null ? list : new ArrayList<String>(); }
-        });
-        addPopupListCard(tabContent, theme.fieldLabel("Popup Display Labels", "popup_labels"), currentKey.popupLabels, true, new PopupListSetter() {
-            @Override public void set(List<String> list) { currentKey.popupLabels = list; }
-        });
-
-        LinearLayout pRow = new LinearLayout(ctx);
-        pRow.setOrientation(HORIZONTAL);
-        LinearLayout c1 = new LinearLayout(ctx);
-        c1.setOrientation(VERTICAL);
-        addLabeledInput(c1, theme.fieldLabel("Popup Keycode", "popup_keycode"), nonEmpty(currentKey.popupKeycode, ""), new StrSetter() {
-            @Override public void set(String v) {
-                currentKey.popupKeycode = emptyToNull(v);
-                notifyChange("Edit popup_keycode");
-            }
-        });
-        LayoutParams c1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        c1lp.rightMargin = theme.dp(6);
-        pRow.addView(c1, c1lp);
-
-        LinearLayout c2 = new LinearLayout(ctx);
-        c2.setOrientation(VERTICAL);
-        String pIntVal = "";
-        if (currentKey.popupIntention instanceof List) {
-            pIntVal = join(", ", (List<?>) currentKey.popupIntention);
-        } else if (currentKey.popupIntention instanceof JSONArray) {
-            pIntVal = join(", ", jsonArrToList((JSONArray) currentKey.popupIntention));
-        } else if (currentKey.popupIntention != null) {
-            pIntVal = String.valueOf(currentKey.popupIntention);
-        }
-        addLabeledInput(c2, theme.fieldLabel("Popup Action Mode", "popup_intention"), pIntVal, new StrSetter() {
-            @Override public void set(String v) {
-                String t = v != null ? v.trim() : "";
-                if (t.isEmpty()) currentKey.popupIntention = null;
-                else if (t.contains(",")) {
-                    currentKey.popupIntention = splitList(t);
-                } else {
-                    currentKey.popupIntention = t;
+        if (isShiftLayer()) {
+            addPopupListCard(tabContent, theme.fieldLabel("SHIFT Popups", "shift_popup"), currentKey.shiftPopup, true, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.shiftPopup = list; }
+            });
+            addPopupListCard(tabContent, theme.fieldLabel("SHIFT Popup Labels", "shift_popup_labels"), currentKey.shiftPopupLabels, true, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.shiftPopupLabels = list; }
+            });
+        } else if (isCapsLayer()) {
+            addPopupListCard(tabContent, theme.fieldLabel("CAPS Popups", "caps_popup"), currentKey.capsPopup, true, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.capsPopup = list; }
+            });
+            addPopupListCard(tabContent, theme.fieldLabel("CAPS Popup Labels", "caps_popup_labels"), currentKey.capsPopupLabels, true, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.capsPopupLabels = list; }
+            });
+        } else if (isAltLayer()) {
+            StateLayerSpec altSt = currentKey.states.get("ALT");
+            addPopupListCard(tabContent, theme.fieldLabel("ALT Popups", "states.ALT.popup"), altSt != null ? altSt.popup : null, true, new PopupListSetter() {
+                @Override public void set(List<String> list) {
+                    if (list != null) getOrCreateAltState().popup = list;
+                    else {
+                        StateLayerSpec s = currentKey.states.get("ALT");
+                        if (s != null) { s.popup = null; cleanupAltStateIfEmpty(); }
+                    }
                 }
-                notifyChange("Edit popup_intention");
-            }
-        });
-        pRow.addView(c2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        tabContent.addView(pRow);
+            });
+            addPopupListCard(tabContent, theme.fieldLabel("ALT Popup Labels", "states.ALT.popup_labels"), altSt != null ? altSt.popupLabels : null, true, new PopupListSetter() {
+                @Override public void set(List<String> list) {
+                    if (list != null) getOrCreateAltState().popupLabels = list;
+                    else {
+                        StateLayerSpec s = currentKey.states.get("ALT");
+                        if (s != null) { s.popupLabels = null; cleanupAltStateIfEmpty(); }
+                    }
+                }
+            });
+        } else {
+            addPopupListCard(tabContent, theme.fieldLabel("Long-Press Popups", "popup"), currentKey.popup, false, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.popup = list != null ? list : new ArrayList<String>(); }
+            });
+            addPopupListCard(tabContent, theme.fieldLabel("Popup Display Labels", "popup_labels"), currentKey.popupLabels, true, new PopupListSetter() {
+                @Override public void set(List<String> list) { currentKey.popupLabels = list; }
+            });
 
-        tabContent.addView(theme.divider(ctx));
-        tabContent.addView(theme.sectionTitle(ctx, "Swipe & Tap Gestures (8 Actions)"));
-        for (final String prop : StudioLayoutModel.VALID_GESTURE_PROPS) {
+            LinearLayout pRow = new LinearLayout(ctx);
+            pRow.setOrientation(HORIZONTAL);
+            LinearLayout c1 = new LinearLayout(ctx);
+            c1.setOrientation(VERTICAL);
+            addLabeledInput(c1, theme.fieldLabel("Popup Keycode", "popup_keycode"), nonEmpty(currentKey.popupKeycode, ""), new StrSetter() {
+                @Override public void set(String v) {
+                    currentKey.popupKeycode = emptyToNull(v);
+                    notifyChange("Edit popup_keycode");
+                }
+            });
+            LayoutParams c1lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            c1lp.rightMargin = theme.dp(6);
+            pRow.addView(c1, c1lp);
+
+            LinearLayout c2 = new LinearLayout(ctx);
+            c2.setOrientation(VERTICAL);
+            String pIntVal = "";
+            if (currentKey.popupIntention instanceof List) {
+                pIntVal = join(", ", (List<?>) currentKey.popupIntention);
+            } else if (currentKey.popupIntention instanceof JSONArray) {
+                pIntVal = join(", ", jsonArrToList((JSONArray) currentKey.popupIntention));
+            } else if (currentKey.popupIntention != null) {
+                pIntVal = String.valueOf(currentKey.popupIntention);
+            }
+            addLabeledInput(c2, theme.fieldLabel("Popup Action Mode", "popup_intention"), pIntVal, new StrSetter() {
+                @Override public void set(String v) {
+                    String t = v != null ? v.trim() : "";
+                    if (t.isEmpty()) currentKey.popupIntention = null;
+                    else if (t.contains(",")) {
+                        currentKey.popupIntention = splitList(t);
+                    } else {
+                        currentKey.popupIntention = t;
+                    }
+                    notifyChange("Edit popup_intention");
+                }
+            });
+            pRow.addView(c2, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            tabContent.addView(pRow);
+        }
+
+        String[] secondaryProps = {"double_tap", "down", "up"};
+        boolean anySecondary = false;
+        for (String sp : secondaryProps) {
+            String sv = currentKey.gestures.get(sp);
+            if (sv != null && !sv.isEmpty()) {
+                anySecondary = true;
+                break;
+            }
+        }
+        LinearLayout moreGesBody = new LinearLayout(ctx);
+        moreGesBody.setOrientation(VERTICAL);
+        for (final String prop : secondaryProps) {
             String curVal = currentKey.gestures.get(prop);
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(HORIZONTAL);
@@ -938,8 +1414,14 @@ public final class KeyInspectorSheet extends LinearLayout {
             }));
             LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = theme.dp(4);
-            tabContent.addView(row, rlp);
+            moreGesBody.addView(row, rlp);
         }
+        LayoutParams mglp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mglp.topMargin = theme.dp(8);
+        tabContent.addView(theme.collapsibleCard(ctx,
+            "More Gestures (Double-tap, Down, Up)",
+            anySecondary ? "One or more secondary gestures active" : "Tap to configure double_tap, down, or up",
+            anySecondary, moreGesBody), mglp);
     }
 
     private void renderDynamicTab() {
@@ -1736,28 +2218,215 @@ public final class KeyInspectorSheet extends LinearLayout {
     }
 
     private LinearLayout makeFlickCenterTile(Context ctx) {
-        String center = currentKey.flickCenterLabel != null && !currentKey.flickCenterLabel.isEmpty()
-            ? currentKey.flickCenterLabel : currentKey.previewLabel(false);
+        String center;
+        if (isShiftLayer() || isCapsLayer() || isAltLayer()) {
+            center = resolveHeaderPreviewText();
+        } else {
+            center = currentKey.flickCenterLabel != null && !currentKey.flickCenterLabel.isEmpty()
+                ? currentKey.flickCenterLabel : currentKey.previewLabel(false);
+        }
         LinearLayout tile = new LinearLayout(ctx);
         tile.setOrientation(VERTICAL);
         tile.setGravity(Gravity.CENTER);
         tile.setMinimumHeight(theme.dp(46));
         tile.setPadding(theme.dp(6), theme.dp(4), theme.dp(6), theme.dp(4));
-        tile.setBackground(theme.roundRect(theme.bgKeyChar, 9f, theme.border, 1.0f));
-        TextView tHdr = theme.label(ctx, "\u2022 Center", 10f, true, theme.textSecondary);
+        tile.setBackground(theme.roundRect(theme.bgKeyChar, 9f, theme.accent, 1.1f));
+        TextView tHdr = theme.label(ctx, "\u2022 Center", 10f, true, theme.accent);
         tHdr.setGravity(Gravity.CENTER);
         TextView tVal = theme.label(ctx, !center.isEmpty() ? center : "\u2022", 14f, true, theme.textPrimary);
         tVal.setGravity(Gravity.CENTER);
         tVal.setSingleLine(true);
+        tVal.setEllipsize(TextUtils.TruncateAt.END);
         tile.addView(tHdr);
         tile.addView(tVal);
         tile.setOnClickListener(new OnClickListener() {
-            @Override public void onClick(View v) { showQuickFillFlickDialog(); }
+            @Override public void onClick(View v) { showCenterTapDialog(); }
         });
         LinearLayout holder = new LinearLayout(ctx);
         holder.setPadding(theme.dp(3), 0, theme.dp(3), 0);
         holder.addView(tile, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return holder;
+    }
+
+    private LinearLayout makeLongPressTile(Context ctx) {
+        String lpGes = currentKey.gestures.get("long_press");
+        GestureMeta gm = currentKey.gestureMeta.get("long_press");
+        String lpDisp = (gm != null && gm.label != null && !gm.label.isEmpty()) ? gm.label : (lpGes != null ? lpGes : "");
+        List<String> layerPops = getActiveLayerPopups();
+        int popCnt = layerPops != null ? layerPops.size() : 0;
+        boolean active = !lpDisp.isEmpty() || popCnt > 0;
+        String valTxt;
+        if (!lpDisp.isEmpty()) valTxt = lpDisp;
+        else if (popCnt > 0) valTxt = popCnt + " pop";
+        else valTxt = "Set";
+
+        LinearLayout tile = new LinearLayout(ctx);
+        tile.setOrientation(VERTICAL);
+        tile.setGravity(Gravity.CENTER);
+        tile.setMinimumHeight(theme.dp(46));
+        tile.setPadding(theme.dp(6), theme.dp(4), theme.dp(6), theme.dp(4));
+        tile.setBackground(theme.roundRect(
+            active ? theme.okBg : theme.bgSurfaceAlt,
+            9f,
+            active ? theme.okText : theme.border,
+            active ? 1.0f : 0.7f
+        ));
+        TextView tHdr = theme.label(ctx, "Hold / LP", 9.5f, true, active ? theme.okText : theme.textSecondary);
+        tHdr.setGravity(Gravity.CENTER);
+        TextView tVal = theme.label(ctx, valTxt, 12f, active, active ? theme.okText : theme.textSecondary);
+        tVal.setGravity(Gravity.CENTER);
+        tVal.setSingleLine(true);
+        tVal.setEllipsize(TextUtils.TruncateAt.END);
+        tile.addView(tHdr);
+        tile.addView(tVal);
+        tile.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) { showLongPressActionDialog(); }
+        });
+        LinearLayout holder = new LinearLayout(ctx);
+        holder.setPadding(theme.dp(3), 0, theme.dp(3), 0);
+        holder.addView(tile, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return holder;
+    }
+
+    private List<String> getActiveLayerPopups() {
+        if (currentKey == null) return null;
+        if (isShiftLayer()) return currentKey.shiftPopup;
+        if (isCapsLayer()) return currentKey.capsPopup;
+        if (isAltLayer()) {
+            StateLayerSpec alt = currentKey.states.get("ALT");
+            return alt != null ? alt.popup : null;
+        }
+        return currentKey.popup;
+    }
+
+    private void showCenterTapDialog() {
+        Context ctx = getContext();
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(VERTICAL);
+        box.setPadding(theme.dp(14), theme.dp(8), theme.dp(14), theme.dp(8));
+
+        if (isShiftLayer()) {
+            final EditText etOut = addInputInBox(box, "SHIFT Output (blank inherits BASE)", nonEmpty(currentKey.shiftChar, ""));
+            final EditText etLbl = addInputInBox(box, "SHIFT Display Label (optional)", nonEmpty(currentKey.shiftLabel, ""));
+            theme.dialog(ctx, "Center Tap (SHIFT Layer)")
+                .setView(box)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (isBinding || currentKey == null) return;
+                        currentKey.shiftChar = emptyToNull(etOut.getText().toString());
+                        currentKey.shiftLabel = emptyToNull(etLbl.getText().toString());
+                        notifyChange("Edit SHIFT center tap");
+                        renderInspector();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else if (isCapsLayer()) {
+            final EditText etOut = addInputInBox(box, "CAPS Output (blank inherits SHIFT/BASE)", nonEmpty(currentKey.capsChar, ""));
+            final EditText etLbl = addInputInBox(box, "CAPS Display Label (optional)", nonEmpty(currentKey.capsLabel, ""));
+            theme.dialog(ctx, "Center Tap (CAPS Layer)")
+                .setView(box)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (isBinding || currentKey == null) return;
+                        currentKey.capsChar = emptyToNull(etOut.getText().toString());
+                        currentKey.capsLabel = emptyToNull(etLbl.getText().toString());
+                        notifyChange("Edit CAPS center tap");
+                        renderInspector();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else if (isAltLayer()) {
+            StateLayerSpec alt = currentKey.states.get("ALT");
+            final EditText etOut = addInputInBox(box, "ALT Output", nonEmpty(currentKey.altChar, ""));
+            final EditText etLbl = addInputInBox(box, "ALT Display Label (optional)", alt != null ? nonEmpty(alt.label, "") : "");
+            theme.dialog(ctx, "Center Tap (ALT Layer)")
+                .setView(box)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (isBinding || currentKey == null) return;
+                        currentKey.altChar = emptyToNull(etOut.getText().toString());
+                        String lb = emptyToNull(etLbl.getText().toString());
+                        if (lb != null) getOrCreateAltState().label = lb;
+                        else {
+                            StateLayerSpec s = currentKey.states.get("ALT");
+                            if (s != null) { s.label = null; cleanupAltStateIfEmpty(); }
+                        }
+                        notifyChange("Edit ALT center tap");
+                        renderInspector();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        } else {
+            final EditText etOut = addInputInBox(box, "Output Character (BASE)", nonEmpty(currentKey.charVal, ""));
+            final EditText etLbl = addInputInBox(box, "Display Label (optional)", nonEmpty(currentKey.label, ""));
+            final EditText etFC = addInputInBox(box, "Cross Center Label Override (optional)", nonEmpty(currentKey.flickCenterLabel, ""));
+            theme.dialog(ctx, "Center Tap (BASE Layer)")
+                .setView(box)
+                .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        if (isBinding || currentKey == null) return;
+                        currentKey.charVal = etOut.getText() != null ? etOut.getText().toString() : "";
+                        currentKey.label = emptyToNull(etLbl.getText().toString());
+                        currentKey.flickCenterLabel = emptyToNull(etFC.getText().toString().trim());
+                        notifyChange("Edit BASE center tap");
+                        renderInspector();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        }
+    }
+
+    private void showLongPressActionDialog() {
+        final String layerName = isShiftLayer() ? "SHIFT" : (isCapsLayer() ? "CAPS" : (isAltLayer() ? "ALT" : "BASE"));
+        List<String> layerPops = getActiveLayerPopups();
+        int popCnt = layerPops != null ? layerPops.size() : 0;
+        String lpVal = currentKey.gestures.get("long_press");
+        String[] opts = {
+            "Edit Long-Press Gesture" + (lpVal != null && !lpVal.isEmpty() ? " (" + lpVal + ")" : ""),
+            "Edit " + layerName + " Popups CSV (" + (layerPops == null ? "inherit" : String.valueOf(popCnt)) + ")"
+        };
+        theme.dialog(getContext(), "Long-Press Action")
+            .setItems(opts, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    if (which == 0) {
+                        showEditGestureDialog("long_press");
+                    } else {
+                        List<String> cur = getActiveLayerPopups();
+                        List<String> safe = cur != null ? new ArrayList<>(cur) : new ArrayList<String>();
+                        if (isShiftLayer()) {
+                            showBulkPopupDialog("SHIFT Popups", safe, new PopupListSetter() {
+                                @Override public void set(List<String> list) { currentKey.shiftPopup = list; }
+                            });
+                        } else if (isCapsLayer()) {
+                            showBulkPopupDialog("CAPS Popups", safe, new PopupListSetter() {
+                                @Override public void set(List<String> list) { currentKey.capsPopup = list; }
+                            });
+                        } else if (isAltLayer()) {
+                            showBulkPopupDialog("ALT Popups", safe, new PopupListSetter() {
+                                @Override public void set(List<String> list) {
+                                    if (list != null) getOrCreateAltState().popup = list;
+                                    else {
+                                        StateLayerSpec s = currentKey.states.get("ALT");
+                                        if (s != null) { s.popup = null; cleanupAltStateIfEmpty(); }
+                                    }
+                                }
+                            });
+                        } else {
+                            showBulkPopupDialog("Long-Press Popups", safe, new PopupListSetter() {
+                                @Override public void set(List<String> list) {
+                                    currentKey.popup = list != null ? list : new ArrayList<String>();
+                                }
+                            });
+                        }
+                    }
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
     }
 
     private void showQuickFillFlickDialog() {
@@ -1943,14 +2612,16 @@ public final class KeyInspectorSheet extends LinearLayout {
         }
 
         final List<String> safeList = list != null ? new ArrayList<>(list) : new ArrayList<String>();
-        TextView addBtn = theme.pillButton(ctx, "+ Token", false);
-        addBtn.setOnClickListener(new OnClickListener() {
+        TextView addBtn = theme.actionChip(ctx, "add", "Add", false, new OnClickListener() {
             @Override public void onClick(View v) { showEditPopupItemDialog(safeList, -1, setter); }
         });
-        TextView bulkBtn = theme.pillButton(ctx, "Edit CSV", false);
-        bulkBtn.setOnClickListener(new OnClickListener() {
+        addBtn.setTextSize(11f);
+        addBtn.setPadding(theme.dp(8), theme.dp(4), theme.dp(9), theme.dp(4));
+        TextView bulkBtn = theme.actionChip(ctx, "edit", "Edit CSV", false, new OnClickListener() {
             @Override public void onClick(View v) { showBulkPopupDialog(title, safeList, setter); }
         });
+        bulkBtn.setTextSize(11f);
+        bulkBtn.setPadding(theme.dp(8), theme.dp(4), theme.dp(9), theme.dp(4));
         LayoutParams bp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         bp.leftMargin = theme.dp(4);
         hdr.addView(addBtn);
@@ -2352,11 +3023,15 @@ public final class KeyInspectorSheet extends LinearLayout {
     }
 
     private EditText addLabeledInput(LinearLayout parent, String title, String val, final StrSetter onChange) {
+        return addLabeledInputWithHint(parent, title, "", val, onChange);
+    }
+
+    private EditText addLabeledInputWithHint(LinearLayout parent, String title, String hint, String val, final StrSetter onChange) {
         Context ctx = getContext();
         TextView tv = theme.label(ctx, title, 11.5f, true, theme.textSecondary);
         tv.setPadding(0, theme.dp(4), 0, theme.dp(2));
         parent.addView(tv);
-        final EditText et = theme.editText(ctx, "", val, true);
+        final EditText et = theme.editText(ctx, hint != null ? hint : "", val, true);
         et.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}

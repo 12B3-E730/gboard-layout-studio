@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
@@ -127,6 +128,9 @@ public final class StudioKeyboardController {
     private Runnable pendingFontResync;
     private PopupWindow activePickerWindow;
     private int pickerTab = 0; // 0=All, 1=Pinned, 2=Recent
+    private EditorInfo modifiedEditorInfo;
+    private int savedInputType;
+    private boolean inputTypeModified;
 
     public static void setLiveObserver(LiveEventObserver observer) {
         sLiveObserver = observer != null ? new WeakReference<>(observer) : null;
@@ -262,6 +266,7 @@ public final class StudioKeyboardController {
     }
 
     public void beforeActivate(EditorInfo editorInfo, Object payload) {
+        restoreEditorInputType();
         this.activeMode = "";
         this.preEventLiveContext = null;
         String live = safeLiveContext();
@@ -288,6 +293,20 @@ public final class StudioKeyboardController {
                 desiredSpec = sv != null ? sv : StudioStore.resolveForEditor(ctx, editorInfo).spec;
             } else {
                 desiredSpec = StudioStore.resolveForEditor(ctx, editorInfo).spec;
+            }
+            if (editorInfo != null && desiredSpec != null
+                && (desiredSpec.suppressAutocorrect || desiredSpec.suppressSuggestions)) {
+                modifiedEditorInfo = editorInfo;
+                savedInputType = editorInfo.inputType;
+                inputTypeModified = true;
+                int updatedType = editorInfo.inputType;
+                if (desiredSpec.suppressAutocorrect) {
+                    updatedType &= ~InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+                }
+                if (desiredSpec.suppressSuggestions) {
+                    updatedType |= InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+                }
+                editorInfo.inputType = updatedType;
             }
             String desiredId = desiredSpec.studioId != null ? desiredSpec.studioId : "";
             KeyboardViewDef curActive = kb != null ? kb.getActiveBodyViewDef() : null;
@@ -380,7 +399,19 @@ public final class StudioKeyboardController {
         }
     }
 
+    private void restoreEditorInputType() {
+        if (inputTypeModified && modifiedEditorInfo != null) {
+            if (modifiedEditorInfo.inputType != savedInputType) {
+                modifiedEditorInfo.inputType = savedInputType;
+            }
+        }
+        modifiedEditorInfo = null;
+        savedInputType = 0;
+        inputTypeModified = false;
+    }
+
     public void onDeactivate() {
+        restoreEditorInputType();
         if (pendingFontResync != null) {
             mainHandler.removeCallbacks(pendingFontResync);
             pendingFontResync = null;

@@ -394,8 +394,9 @@ public final class StudioSubtypeMux {
                 int targetOverlayId = (isJapanese && studioJaBaseXmlId != 0) ? studioJaBaseXmlId : studioBaseXmlId;
                 int imeBasePrimeId = GboardBridge.getPrimeFirstXmlId(baseIme);
                 int effectiveBasePrimeId = imeBasePrimeId != 0 ? imeBasePrimeId : basePrimeXmlId;
-                ImeDef cloned = GboardBridge.cloneImeDefVariantWithPrime(
-                    baseIme, varKey, effectiveBasePrimeId, targetOverlayId, false
+                ImeDef cloned = GboardBridge.cloneImeDefVariantWithPrimeAndFlags(
+                    baseIme, varKey, effectiveBasePrimeId, targetOverlayId, false,
+                    spec.suppressAutocorrect, spec.suppressSuggestions
                 );
                 if (cloned != null) {
                     expanded.put(varKey, cloned);

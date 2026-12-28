@@ -79,6 +79,7 @@ public final class StudioFontManager {
     private static final class KeyboardFontPolicy {
         Typeface typeface;
         float scale = 1.0f;
+        float baselineOffsetPct = 0.0f;
     }
 
     private static final Map<String, Typeface> sTypefaceCache = new HashMap<>();
@@ -86,6 +87,7 @@ public final class StudioFontManager {
     private static final WeakHashMap<Typeface, CmapCoverage> sTypefaceCoverage = new WeakHashMap<>();
     private static final WeakHashMap<TextView, Typeface> sModifiedTextViews = new WeakHashMap<>();
     private static final WeakHashMap<TextView, float[]> sTextSizeState = new WeakHashMap<>();
+    private static final WeakHashMap<TextView, float[]> sTranslationState = new WeakHashMap<>();
     private static final WeakHashMap<TextView, FallbackTextWatcher> sTextWatchers = new WeakHashMap<>();
     private static final WeakHashMap<View, KeyboardFontPolicy> sKeyboardPolicies = new WeakHashMap<>();
     private static final WeakHashMap<ViewGroup, ChainedHierarchyListener> sHierarchyWatchers = new WeakHashMap<>();
@@ -100,7 +102,8 @@ public final class StudioFontManager {
         if (spec == null) return false;
         boolean hasRef = spec.fontFile != null && !spec.fontFile.trim().isEmpty();
         boolean hasScale = Math.abs(clampScale(spec.fontScale) - 1.0f) > 0.005f;
-        return hasRef || hasScale;
+        boolean hasOffset = Math.abs(clampBaselineOffset(spec.fontBaselineOffset)) > 0.1f;
+        return hasRef || hasScale || hasOffset;
     }
 
     public static boolean hasAppliedFont(View bodyRoot) {
@@ -108,7 +111,9 @@ public final class StudioFontManager {
         synchronized (sKeyboardPolicies) {
             KeyboardFontPolicy p = sKeyboardPolicies.get(bodyRoot);
             if (p == null) return false;
-            return p.typeface != null || Math.abs(p.scale - 1.0f) > 0.005f;
+            return p.typeface != null
+                || Math.abs(p.scale - 1.0f) > 0.005f
+                || Math.abs(p.baselineOffsetPct) > 0.1f;
         }
     }
 
@@ -117,6 +122,13 @@ public final class StudioFontManager {
         if (scale < 0.5f) return 0.5f;
         if (scale > 2.0f) return 2.0f;
         return scale;
+    }
+
+    public static float clampBaselineOffset(float pct) {
+        if (Float.isNaN(pct) || Float.isInfinite(pct)) return 0.0f;
+        if (pct < -20.0f) return -20.0f;
+        if (pct > 20.0f) return 20.0f;
+        return pct;
     }
 
     public static List<FontEntry> getBuiltinPresets() {
@@ -649,8 +661,19 @@ public final class StudioFontManager {
     }
 
     public static void applyToTextView(TextView tv, Typeface customTf, boolean preserveBoldStyle, float scale) {
+        applyToTextView(tv, customTf, preserveBoldStyle, scale, 0.0f);
+    }
+
+    public static void applyToTextView(
+        TextView tv,
+        Typeface customTf,
+        boolean preserveBoldStyle,
+        float scale,
+        float baselineOffsetPct
+    ) {
         if (tv == null) return;
         float clampedScale = clampScale(scale);
+        float clampedOffset = clampBaselineOffset(baselineOffsetPct);
 
         synchronized (sModifiedTextViews) {
             if (customTf != null) {
@@ -708,6 +731,29 @@ public final class StudioFontManager {
                     tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, targetPx);
                 }
                 state[1] = tv.getTextSize();
+            }
+        }
+
+        synchronized (sTranslationState) {
+            float curTransY = tv.getTranslationY();
+            float[] state = sTranslationState.get(tv);
+            if (state == null || Math.abs(curTransY - state[1]) > 0.25f) {
+                state = new float[] {curTransY, curTransY};
+                sTranslationState.put(tv, state);
+            }
+            float origTransY = state[0];
+            if (Math.abs(clampedOffset) <= 0.1f) {
+                if (Math.abs(curTransY - origTransY) > 0.25f) {
+                    tv.setTranslationY(origTransY);
+                }
+                state[1] = origTransY;
+                sTranslationState.remove(tv);
+            } else {
+                float targetTransY = origTransY + (tv.getTextSize() * (clampedOffset / 100.0f));
+                if (Math.abs(curTransY - targetTransY) > 0.25f) {
+                    tv.setTranslationY(targetTransY);
+                }
+                state[1] = tv.getTranslationY();
             }
         }
     }
@@ -861,6 +907,7 @@ public final class StudioFontManager {
         if (bodyRoot == null) return;
         Typeface tf = resolveTypeface(ctx, spec);
         float scale = spec != null ? clampScale(spec.fontScale) : 1.0f;
+        float offsetPct = spec != null ? clampBaselineOffset(spec.fontBaselineOffset) : 0.0f;
 
         KeyboardFontPolicy policy;
         synchronized (sKeyboardPolicies) {
@@ -871,6 +918,7 @@ public final class StudioFontManager {
             }
             policy.typeface = tf;
             policy.scale = scale;
+            policy.baselineOffsetPct = offsetPct;
         }
 
         View inputArea = (inputAreaId != 0) ? bodyRoot.findViewById(inputAreaId) : null;
@@ -891,13 +939,15 @@ public final class StudioFontManager {
         if (skipTag != null && skipTag.equals(view.getTag())) return;
 
         if (view instanceof TextView) {
-            applyToTextView((TextView) view, policy.typeface, true, policy.scale);
+            applyToTextView((TextView) view, policy.typeface, true, policy.scale, policy.baselineOffsetPct);
             return;
         }
         if (view instanceof ViewGroup) {
             ViewGroup vg = (ViewGroup) view;
             if (vg instanceof SoftKeyView) {
-                boolean hasPolicy = policy.typeface != null || Math.abs(policy.scale - 1.0f) > 0.005f;
+                boolean hasPolicy = policy.typeface != null
+                    || Math.abs(policy.scale - 1.0f) > 0.005f
+                    || Math.abs(policy.baselineOffsetPct) > 0.1f;
                 if (hasPolicy) {
                     attachWatcherIfNeeded(vg, policy, skipTag);
                 } else {
@@ -930,7 +980,7 @@ public final class StudioFontManager {
                     delegate.onChildViewAdded(parent, child);
                 }
                 KeyboardFontPolicy p = policy;
-                if (p != null && (p.typeface != null || Math.abs(p.scale - 1.0f) > 0.005f)) {
+                if (p != null && (p.typeface != null || Math.abs(p.scale - 1.0f) > 0.005f || Math.abs(p.baselineOffsetPct) > 0.1f)) {
                     applySubtree(child, p, skipTag);
                 }
             } finally {

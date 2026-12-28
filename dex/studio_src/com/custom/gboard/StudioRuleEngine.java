@@ -17,6 +17,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -93,6 +94,7 @@ public final class StudioRuleEngine {
     private String lastAppliedContext = null;
     private int defaultLabelId = 0;
     private int rectPopupLayoutId = 0;
+    private boolean suppressAutocorrect = false;
 
     public StudioRuleEngine(ExtractedRules config) {
         this.config = config;
@@ -101,6 +103,14 @@ public final class StudioRuleEngine {
     public void setDefaults(int defaultLabelId, int rectPopupLayoutId) {
         this.defaultLabelId = defaultLabelId;
         this.rectPopupLayoutId = rectPopupLayoutId;
+    }
+
+    public void setSuppressAutocorrect(boolean suppress) {
+        this.suppressAutocorrect = suppress;
+    }
+
+    public boolean isSuppressAutocorrect() {
+        return suppressAutocorrect;
     }
 
     public boolean isResetOnSpace() { return config.resetOnSpace; }
@@ -501,7 +511,7 @@ public final class StudioRuleEngine {
             String atype = GboardBridge.getActionTypeName(a);
             if ("PRESS".equals(atype) && !press.isEmpty()) {
                 handledPress = true;
-                boolean letters = StudioTextUtils.isAllLetters(press);
+                boolean letters = !suppressAutocorrect && StudioTextUtils.isAllLetters(press);
                 int kc = letters ? -10043 : -10009;
                 String intent = letters ? "DECODE" : "COMMIT";
                 String pLbl = !visLbl.isEmpty() ? visLbl : press;
@@ -524,7 +534,7 @@ public final class StudioRuleEngine {
             }
         }
         if (!handledPress && !press.isEmpty()) {
-            boolean letters = StudioTextUtils.isAllLetters(press);
+            boolean letters = !suppressAutocorrect && StudioTextUtils.isAllLetters(press);
             int kc = letters ? -10043 : -10009;
             String intent = letters ? "DECODE" : "COMMIT";
             String pLbl = !visLbl.isEmpty() ? visLbl : press;
@@ -625,6 +635,14 @@ public final class StudioRuleEngine {
                     }
                 }
             }
+            if (dynObj.has("patterns") && !dynObj.isNull("patterns")) {
+                JSONArray patArr = dynObj.optJSONArray("patterns");
+                if (patArr != null) {
+                    parsePatternsArray(patArr, topDefaults, spec.rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
+                } else {
+                    errorsOut.add("dynamic_rules.patterns must be a list.");
+                }
+            }
             JSONObject modesObj = dynObj.optJSONObject("modes");
             if (modesObj != null) {
                 parseTopModes(modesObj, topDefaults, spec.rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
@@ -712,6 +730,223 @@ public final class StudioRuleEngine {
         });
         result.rules = expanded;
         return result;
+    }
+
+    private static void parsePatternsArray(
+        JSONArray patArr, JSONObject topDefaults,
+        List<List<KeySpec>> rows, Map<String, int[]> idToCoord, Map<String, List<int[]>> charToCoords,
+        List<CompiledRule> collected, int[] seqBox, ExtractedRules result, List<String> errorsOut
+    ) {
+        for (int i = 0; i < patArr.length(); i++) {
+            String ctx = "dynamic_rules.patterns[" + i + "]";
+            JSONObject po = patArr.optJSONObject(i);
+            if (po == null) {
+                errorsOut.add(ctx + " must be an object.");
+                continue;
+            }
+            String rawType = po.isNull("type") ? "" : po.optString("type", "").trim();
+            String pType = rawType.toLowerCase(Locale.ROOT);
+            if ("append".equals(pType)) {
+                parseAppendPattern(po, ctx, topDefaults, rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
+            } else if ("charmap".equals(pType) || "char_map".equals(pType)) {
+                parseCharmapPattern(po, ctx, topDefaults, rows, idToCoord, charToCoords, collected, seqBox, result, errorsOut);
+            } else {
+                errorsOut.add(ctx + ": unknown pattern type '" + rawType + "' (expected 'append' or 'charmap').");
+            }
+        }
+    }
+
+    private static Integer optNonZeroPriority(JSONObject po, JSONObject defaults) {
+        if (po != null && po.has("priority") && !po.isNull("priority")) {
+            int p = po.optInt("priority", 0);
+            return p != 0 ? Integer.valueOf(p) : null;
+        }
+        Integer dp = optInt(defaults, "priority");
+        return (dp != null && dp.intValue() != 0) ? dp : null;
+    }
+
+    private static void parseAppendPattern(
+        JSONObject po, String ctx, JSONObject topDefaults,
+        List<List<KeySpec>> rows, Map<String, int[]> idToCoord, Map<String, List<int[]>> charToCoords,
+        List<CompiledRule> collected, int[] seqBox, ExtractedRules result, List<String> errorsOut
+    ) {
+        List<String> triggers = new ArrayList<>();
+        Object trigRaw = po.has("triggers") ? po.opt("triggers") : null;
+        if (trigRaw instanceof JSONArray) {
+            JSONArray ta = (JSONArray) trigRaw;
+            for (int i = 0; i < ta.length(); i++) {
+                String t = ta.isNull(i) ? "" : ta.optString(i, "");
+                if (!t.isEmpty()) triggers.add(t);
+            }
+        } else if (trigRaw instanceof String) {
+            String t = (String) trigRaw;
+            if (!t.isEmpty()) triggers.add(t);
+        }
+        if (triggers.isEmpty()) {
+            errorsOut.add(ctx + " ('append') requires non-empty 'triggers'.");
+            return;
+        }
+        String appendStr = po.isNull("append") ? "" : po.optString("append", "");
+        if (appendStr.isEmpty()) {
+            errorsOut.add(ctx + " ('append') requires non-empty 'append'.");
+            return;
+        }
+        String targetRef = po.isNull("target") ? "" : po.optString("target", "").trim();
+        Object modeRaw = po.has("mode") && !po.isNull("mode") ? po.opt("mode")
+            : (po.has("when_mode") && !po.isNull("when_mode") ? po.opt("when_mode") : "");
+        boolean matchCase = po.optBoolean("match_case", true);
+        Integer explicitPri = optNonZeroPriority(po, topDefaults);
+
+        for (String t : triggers) {
+            String effTarget = !targetRef.isEmpty() ? targetRef : t;
+            String[] vOut = new String[1];
+            String[] tErr = new String[1];
+            int[] coord = resolveTargetSpec(effTarget, rows, idToCoord, charToCoords, null, vOut, tErr);
+            if (vOut[0] == null) {
+                errorsOut.add(ctx + " target '" + effTarget + "' " + tErr[0] + ".");
+                continue;
+            }
+            RuleKeyOverride ov = new RuleKeyOverride();
+            ov.viewName = vOut[0];
+            if (coord != null) {
+                ov.row = coord[0];
+                ov.col = coord[1];
+            }
+            String outStr = t + appendStr;
+            String[] clp = StudioTextUtils.splitDiacriticCharAndLabel(outStr, outStr);
+            ov.press = clp[0];
+            ov.label = clp[1] != null ? clp[1] : outStr;
+            String upOut = StudioTextUtils.smartUpper(outStr);
+            String[] uclp = StudioTextUtils.splitDiacriticCharAndLabel(upOut, upOut);
+            ov.shiftPress = uclp[0];
+            ov.shiftLabel = uclp[1] != null ? uclp[1] : upOut;
+            ov.replacePrefix = true;
+            recordEntryCoords(ov, result);
+            addExpandedRule(modeRaw, t, "", explicitPri, false, Collections.singletonList(ov), collected, seqBox, ctx, errorsOut);
+
+            if (matchCase) {
+                String upT = StudioTextUtils.smartUpper(t);
+                if (!upT.equals(t)) {
+                    String upView = vOut[0];
+                    int[] upCoord = coord;
+                    if (targetRef.isEmpty()) {
+                        String[] uvOut = new String[1];
+                        String[] utErr = new String[1];
+                        int[] uc = resolveTargetSpec(upT, rows, idToCoord, charToCoords, null, uvOut, utErr);
+                        if (uvOut[0] != null) {
+                            upView = uvOut[0];
+                            upCoord = uc;
+                        }
+                    }
+                    RuleKeyOverride uov = new RuleKeyOverride();
+                    uov.viewName = upView;
+                    if (upCoord != null) {
+                        uov.row = upCoord[0];
+                        uov.col = upCoord[1];
+                    }
+                    String upperOut = upT + StudioTextUtils.smartUpper(appendStr);
+                    String[] upperClp = StudioTextUtils.splitDiacriticCharAndLabel(upperOut, upperOut);
+                    uov.press = upperClp[0];
+                    uov.label = upperClp[1] != null ? upperClp[1] : upperOut;
+                    uov.shiftPress = uov.press;
+                    uov.shiftLabel = uov.label;
+                    uov.replacePrefix = true;
+                    recordEntryCoords(uov, result);
+                    addExpandedRule(modeRaw, upT, "", explicitPri, false, Collections.singletonList(uov), collected, seqBox, ctx, errorsOut);
+                }
+            }
+        }
+    }
+
+    private static void parseCharmapPattern(
+        JSONObject po, String ctx, JSONObject topDefaults,
+        List<List<KeySpec>> rows, Map<String, int[]> idToCoord, Map<String, List<int[]>> charToCoords,
+        List<CompiledRule> collected, int[] seqBox, ExtractedRules result, List<String> errorsOut
+    ) {
+        JSONArray fromArr = po.optJSONArray("from");
+        JSONArray toArr = po.optJSONArray("to");
+        if (fromArr == null || toArr == null || fromArr.length() == 0 || toArr.length() == 0) {
+            errorsOut.add(ctx + " ('charmap') requires non-empty 'from' and 'to' lists.");
+            return;
+        }
+        if (fromArr.length() != toArr.length()) {
+            errorsOut.add(ctx + " ('charmap') requires 'from' and 'to' to have equal length ("
+                + fromArr.length() + " != " + toArr.length() + ").");
+            return;
+        }
+        Object modeRaw = po.has("mode") && !po.isNull("mode") ? po.opt("mode")
+            : (po.has("when_mode") && !po.isNull("when_mode") ? po.opt("when_mode") : "");
+        Set<String> suffixSet = new LinkedHashSet<>();
+        if (po.has("suffix") && !po.isNull("suffix")) {
+            Object sr = po.opt("suffix");
+            if (sr instanceof JSONArray) {
+                for (String s : toStringList((JSONArray) sr)) {
+                    if (!s.isEmpty()) suffixSet.add(s);
+                }
+            } else {
+                String s = sr.toString();
+                if (!s.isEmpty()) suffixSet.add(s);
+            }
+        }
+        if (po.has("suffixes") && !po.isNull("suffixes")) {
+            Object srs = po.opt("suffixes");
+            if (srs instanceof JSONArray) {
+                for (String s : toStringList((JSONArray) srs)) {
+                    if (!s.isEmpty()) suffixSet.add(s);
+                }
+            } else {
+                String s = srs.toString();
+                if (!s.isEmpty()) suffixSet.add(s);
+            }
+        }
+        JSONArray sufList = new JSONArray();
+        if (suffixSet.isEmpty()) {
+            sufList.put("");
+        } else {
+            for (String s : suffixSet) sufList.put(s);
+        }
+        boolean replacePrefix = po.optBoolean("replace_prefix", false);
+        boolean autoCase = po.optBoolean("auto_case", true);
+        Integer explicitPri = optNonZeroPriority(po, topDefaults);
+
+        List<RuleKeyOverride> normKeys = new ArrayList<>();
+        for (int i = 0; i < fromArr.length(); i++) {
+            String f = fromArr.isNull(i) ? "" : fromArr.optString(i, "");
+            String t = toArr.isNull(i) ? "" : toArr.optString(i, "");
+            if (f.isEmpty()) {
+                errorsOut.add(ctx + " from[" + i + "] must not be empty.");
+                continue;
+            }
+            String[] vOut = new String[1];
+            String[] tErr = new String[1];
+            int[] coord = resolveTargetSpec(f, rows, idToCoord, charToCoords, null, vOut, tErr);
+            if (vOut[0] == null) {
+                errorsOut.add(ctx + " from[" + i + "] ('" + f + "') " + tErr[0] + ".");
+                continue;
+            }
+            RuleKeyOverride ov = new RuleKeyOverride();
+            ov.viewName = vOut[0];
+            if (coord != null) {
+                ov.row = coord[0];
+                ov.col = coord[1];
+            }
+            String[] clp = StudioTextUtils.splitDiacriticCharAndLabel(t, t);
+            ov.press = clp[0];
+            ov.label = clp[1] != null ? clp[1] : t;
+            ov.replacePrefix = replacePrefix;
+            if (autoCase) {
+                String upT = StudioTextUtils.smartUpper(t);
+                String[] uclp = StudioTextUtils.splitDiacriticCharAndLabel(upT, upT);
+                ov.shiftPress = uclp[0];
+                ov.shiftLabel = uclp[1] != null ? uclp[1] : upT;
+            } else {
+                ov.shiftPress = ov.press;
+                ov.shiftLabel = ov.label;
+            }
+            recordEntryCoords(ov, result);
+            normKeys.add(ov);
+        }
+        addExpandedRule(modeRaw, sufList, "", explicitPri, autoCase, normKeys, collected, seqBox, ctx, errorsOut);
     }
 
     private static void parseTopModes(

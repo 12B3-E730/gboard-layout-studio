@@ -10,7 +10,7 @@ This repository contains **no** Google Gboard APKs, APKS bundles, extracted reso
 
 ## Repository Layout
 
-- `glt.py` — Main CLI (Python standard library only): `init`, `preview`, `validate`, `compile`, `export-json`, `list-layouts`, `extract`, `decompile`, and `patch` (including `--studio`).
+- `glt.py` — Main CLI (Python standard library only): `init`, `preview`, `validate`, `compile`, `export-json`, `list-layouts`, `extract`, `decompile`, and `patch` (including `--studio` and `--check`).
 - `dex/` — Studio & dynamic runtime sources:
   - `dex/build_studio.py` — Builds `dex/studio.dex` (gitignored) from `dex/studio_src/`, `dex/studio_smali/`, and compile-time `dex/stubs/`.
   - `dex/PatchImeHooks.java` — Dynamically locates and patches Gboard IME hook classes across input DEX files.
@@ -24,7 +24,8 @@ This repository contains **no** Google Gboard APKs, APKS bundles, extracted reso
   - [docs/README.md](docs/README.md) — Tool and layout schema documentation index.
   - [docs/inspection-documents/README.md](docs/inspection-documents/README.md) — Deep-dive architecture, hook contracts, bug fixes, and verification notes.
   - `docs/notes/` — Design and troubleshooting notes (`Dynamic Keys UX Redesign.md`, `Gboard Studio UI_UX Recommendations.md`, `Gboard Studio Implementation Problems (Unified Agent Reference).md`).
-- `gboard_layout_tool.py` — Legacy Apktool-only script kept for reference.
+- `tests/` — Automated unit test suite (`python3 -m unittest discover -s tests -v`).
+- `archive/gboard_layout_tool.py` — Legacy Apktool-only script archived for reference.
 
 ## Prerequisites
 
@@ -47,9 +48,11 @@ python3 glt.py preview layouts/uk_01_layers_states.json
 
 # 3. Patch your own Gboard APK/APKS bundle with In-App Studio enabled
 python3 glt.py patch path/to/gboard.apks --studio -o gboard_patched_signed.apk
+# 4. Diagnose Gboard APK/APKS hook compatibility without writing output
+python3 glt.py patch path/to/gboard.apks --check
 ```
 
-See [docs/01-getting-started.md](docs/01-getting-started.md) and [docs/08-in-app-layout-studio.md](docs/08-in-app-layout-studio.md) for detailed guides.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/01-getting-started.md](docs/01-getting-started.md), and [docs/08-in-app-layout-studio.md](docs/08-in-app-layout-studio.md) for detailed guides.
 
 ## License
 

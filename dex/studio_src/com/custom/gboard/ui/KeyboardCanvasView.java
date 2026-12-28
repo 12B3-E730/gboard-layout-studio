@@ -1,5 +1,6 @@
 package com.custom.gboard.ui;
 
+import android.content.ClipData;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.Color;
@@ -8,6 +9,7 @@ import android.graphics.drawable.Drawable;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -63,6 +65,7 @@ public final class KeyboardCanvasView extends LinearLayout {
     private int swapSrcCol = -1;
     private boolean batchMode = false;
     private final Set<String> batchCoords = new LinkedHashSet<>();
+    private boolean dragDroppedOnOther = false;
 
     // Dynamic rule simulator state
     private String simMode = "";
@@ -414,6 +417,19 @@ public final class KeyboardCanvasView extends LinearLayout {
             }
         });
 
+        addToolChip(toolsRow, "list", batchMode ? "Multi (" + batchCoords.size() + ")" : "Multi", batchMode, new OnClickListener() {
+            @Override public void onClick(View v) {
+                batchMode = !batchMode;
+                swapMode = false;
+                swapSrcRow = -1;
+                swapSrcCol = -1;
+                if (!batchMode) batchCoords.clear();
+                renderToolsRow();
+                renderBatchBar();
+                renderBoard();
+            }
+        });
+
         if (swapMode) {
             addToolChip(toolsRow, "close", "Exit Swap", true, new OnClickListener() {
                 @Override public void onClick(View v) {
@@ -421,16 +437,6 @@ public final class KeyboardCanvasView extends LinearLayout {
                     swapSrcRow = -1;
                     swapSrcCol = -1;
                     renderToolsRow();
-                    renderBoard();
-                }
-            });
-        } else if (batchMode) {
-            addToolChip(toolsRow, "close", "Exit Batch (" + batchCoords.size() + ")", true, new OnClickListener() {
-                @Override public void onClick(View v) {
-                    batchMode = false;
-                    batchCoords.clear();
-                    renderToolsRow();
-                    renderBatchBar();
                     renderBoard();
                 }
             });
@@ -547,28 +553,32 @@ public final class KeyboardCanvasView extends LinearLayout {
         LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = theme.dp(6);
 
-        addToolChip(row, "Select Current Row", false, new OnClickListener() {
+        addToolChip(row, "Select Row", false, new OnClickListener() {
             @Override public void onClick(View v) {
                 List<List<KeySpec>> rows = getActivePageRows();
                 if (selRow >= 0 && selRow < rows.size()) {
                     for (int c = 0; c < rows.get(selRow).size(); c++) {
                         batchCoords.add(selRow + "," + c);
                     }
+                    renderToolsRow();
                     renderBatchBar();
                     renderBoard();
                 }
             }
         });
-        addToolChip(row, "Set Weight...", false, new OnClickListener() {
+        addToolChip(row, "Weight...", false, new OnClickListener() {
             @Override public void onClick(View v) { batchSetWeight(); }
         });
-        addToolChip(row, "Shift Popup Upper ON", false, new OnClickListener() {
-            @Override public void onClick(View v) { batchSetUppercasePopup(true); }
+        addToolChip(row, "Highlight...", false, new OnClickListener() {
+            @Override public void onClick(View v) { batchSetHighlight(); }
+        });
+        addToolChip(row, "Layer...", false, new OnClickListener() {
+            @Override public void onClick(View v) { batchEditLayerProps(); }
         });
         addToolChip(row, "Clear Popups", false, new OnClickListener() {
             @Override public void onClick(View v) { batchClearPopups(); }
         });
-        addToolChip(row, "Delete Selected", false, new OnClickListener() {
+        addToolChip(row, "Delete", false, new OnClickListener() {
             @Override public void onClick(View v) { batchDeleteKeys(); }
         });
         hs.addView(row);
@@ -594,6 +604,7 @@ public final class KeyboardCanvasView extends LinearLayout {
         final boolean showShifted = LAYER_SHIFT.equals(activeLayer) || LAYER_CAPS.equals(activeLayer) || simShift;
         final Typeface specTf = StudioFontManager.resolveTypeface(ctx, spec);
         final float specFontScale = spec != null ? StudioFontManager.clampScale(spec.fontScale) : 1.0f;
+        final float specBaselineOffset = spec != null ? StudioFontManager.clampBaselineOffset(spec.fontBaselineOffset) : 0.0f;
         for (int r = 0; r < rows.size(); r++) {
             final int rIdx = r;
             List<KeySpec> row = rows.get(r);
@@ -674,8 +685,8 @@ public final class KeyboardCanvasView extends LinearLayout {
                     mainTv.setTextColor(key.spacer ? theme.textSecondary : (simOv != null ? theme.okText : (key.special != null ? theme.kbFuncText : theme.kbCharText)));
                     mainTv.setTypeface(key.special != null || simOv != null ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                     mainTv.setTextSize(mainTxt.length() > 3 ? 9.5f : 14f);
-                    if (specTf != null) {
-                        StudioFontManager.applyToTextView(mainTv, specTf, true, specFontScale);
+                    if (specTf != null || Math.abs(specFontScale - 1.0f) > 0.005f || Math.abs(specBaselineOffset) > 0.1f) {
+                        StudioFontManager.applyToTextView(mainTv, specTf, true, specFontScale, specBaselineOffset);
                     }
                     mainTv.setPadding(theme.dp(2), 0, theme.dp(2), 0);
                     FrameLayout.LayoutParams tvLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -716,27 +727,128 @@ public final class KeyboardCanvasView extends LinearLayout {
                 cell.setOnClickListener(new OnClickListener() {
                     @Override public void onClick(View v) { onCellTapped(rIdx, cIdx); }
                 });
+                final Drawable origForeground = android.os.Build.VERSION.SDK_INT >= 23 ? cell.getForeground() : null;
+                final Drawable dropHighlight = theme.roundRect(
+                    (0x33000000) | (theme.accent & 0x00FFFFFF), 8.5f, theme.accent, 2.5f);
                 cell.setOnLongClickListener(new OnLongClickListener() {
                     @Override public boolean onLongClick(View v) {
-                        selRow = rIdx;
-                        selCol = cIdx;
-                        renderBoard();
-                        listener.onKeySelected(selRow, selCol, activeLayer);
-                        View anchor = boardContainer;
-                        if (rIdx >= 0 && rIdx < boardContainer.getChildCount()) {
-                            View rv = boardContainer.getChildAt(rIdx);
-                            if (rv instanceof ViewGroup) {
-                                int ci = cIdx + (debugOverlay ? 1 : 0);
-                                ViewGroup rg = (ViewGroup) rv;
-                                if (ci >= 0 && ci < rg.getChildCount()) {
-                                    anchor = rg.getChildAt(ci);
-                                }
-                            }
+                        if (batchMode || swapMode) {
+                            selRow = rIdx;
+                            selCol = cIdx;
+                            renderBoard();
+                            listener.onKeySelected(selRow, selCol, activeLayer);
+                            showKeyContextMenu(findCellAnchor(rIdx, cIdx), rIdx, cIdx);
+                            return true;
                         }
-                        showKeyContextMenu(anchor, rIdx, cIdx);
+                        dragDroppedOnOther = false;
+                        boolean started = false;
+                        try {
+                            ClipData cd = ClipData.newPlainText("gl_key", rIdx + "," + cIdx);
+                            started = v.startDragAndDrop(cd, new View.DragShadowBuilder(v), new int[] {rIdx, cIdx}, 0);
+                        } catch (Throwable ignored) {
+                            started = false;
+                        }
+                        if (!started) {
+                            selRow = rIdx;
+                            selCol = cIdx;
+                            renderBoard();
+                            listener.onKeySelected(selRow, selCol, activeLayer);
+                            showKeyContextMenu(findCellAnchor(rIdx, cIdx), rIdx, cIdx);
+                        }
                         return true;
                     }
                 });
+                if (!batchMode && !swapMode) {
+                    cell.setOnDragListener(new OnDragListener() {
+                        @Override public boolean onDrag(View v, DragEvent event) {
+                            Object local = event.getLocalState();
+                            int[] src = (local instanceof int[] && ((int[]) local).length == 2) ? (int[]) local : null;
+                            if (src == null) return false;
+                            boolean isSelf = (src[0] == rIdx && src[1] == cIdx);
+                            switch (event.getAction()) {
+                                case DragEvent.ACTION_DRAG_STARTED:
+                                    if (event.getClipDescription() == null
+                                            || !event.getClipDescription().hasMimeType("text/plain")) {
+                                        return false;
+                                    }
+                                    if (isSelf) v.setAlpha(0.45f);
+                                    return true;
+                                case DragEvent.ACTION_DRAG_ENTERED:
+                                    if (!isSelf && android.os.Build.VERSION.SDK_INT >= 23) {
+                                        v.setForeground(dropHighlight);
+                                    }
+                                    return true;
+                                case DragEvent.ACTION_DRAG_EXITED:
+                                    if (!isSelf && android.os.Build.VERSION.SDK_INT >= 23) {
+                                        v.setForeground(origForeground);
+                                    }
+                                    return true;
+                                case DragEvent.ACTION_DROP:
+                                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                                        v.setForeground(origForeground);
+                                    }
+                                    int srcR = src[0];
+                                    int srcC = src[1];
+                                    if (srcR == -1 && event.getClipData() != null && event.getClipData().getItemCount() > 0) {
+                                        CharSequence txt = event.getClipData().getItemAt(0).getText();
+                                        int[] parsed = txt != null ? parseCoord(txt.toString()) : null;
+                                        if (parsed != null) {
+                                            srcR = parsed[0];
+                                            srcC = parsed[1];
+                                        }
+                                    }
+                                    if (srcR == rIdx && srcC == cIdx) {
+                                        dragDroppedOnOther = false;
+                                        return true;
+                                    }
+                                    List<List<KeySpec>> curRows = getActivePageRows();
+                                    if (srcR >= 0 && srcR < curRows.size() && srcC >= 0 && srcC < curRows.get(srcR).size()
+                                            && rIdx >= 0 && rIdx < curRows.size() && cIdx >= 0 && cIdx < curRows.get(rIdx).size()) {
+                                        KeySpec a = curRows.get(srcR).get(srcC);
+                                        KeySpec b = curRows.get(rIdx).get(cIdx);
+                                        curRows.get(srcR).set(srcC, b);
+                                        curRows.get(rIdx).set(cIdx, a);
+                                        dragDroppedOnOther = true;
+                                        selRow = rIdx;
+                                        selCol = cIdx;
+                                        clampSelection();
+                                        listener.onSpecMutated("Drag-swap keys");
+                                        post(new Runnable() {
+                                            @Override public void run() {
+                                                renderBoard();
+                                                listener.onKeySelected(selRow, selCol, activeLayer);
+                                            }
+                                        });
+                                        return true;
+                                    }
+                                    return false;
+                                case DragEvent.ACTION_DRAG_ENDED:
+                                    v.setAlpha(1f);
+                                    if (android.os.Build.VERSION.SDK_INT >= 23) {
+                                        v.setForeground(origForeground);
+                                    }
+                                    if (isSelf) {
+                                        final boolean droppedOther = dragDroppedOnOther;
+                                        if (!droppedOther) {
+                                            post(new Runnable() {
+                                                @Override public void run() {
+                                                    selRow = rIdx;
+                                                    selCol = cIdx;
+                                                    clampSelection();
+                                                    renderBoard();
+                                                    listener.onKeySelected(selRow, selCol, activeLayer);
+                                                    showKeyContextMenu(findCellAnchor(rIdx, cIdx), rIdx, cIdx);
+                                                }
+                                            });
+                                        }
+                                    }
+                                    return true;
+                                default:
+                                    return false;
+                            }
+                        }
+                    });
+                }
 
                 LayoutParams klp = new LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, (float) key.effectiveWeight());
                 klp.leftMargin = theme.dp(1.5f);
@@ -1284,7 +1396,98 @@ public final class KeyboardCanvasView extends LinearLayout {
             .show();
     }
 
-    private void batchSetUppercasePopup(boolean val) {
+    private View findCellAnchor(int rIdx, int cIdx) {
+        View anchor = boardContainer;
+        if (rIdx >= 0 && rIdx < boardContainer.getChildCount()) {
+            View rv = boardContainer.getChildAt(rIdx);
+            if (rv instanceof ViewGroup) {
+                int ci = cIdx + (debugOverlay ? 1 : 0);
+                ViewGroup rg = (ViewGroup) rv;
+                if (ci >= 0 && ci < rg.getChildCount()) {
+                    anchor = rg.getChildAt(ci);
+                }
+            }
+        }
+        return anchor;
+    }
+
+    private void batchSetHighlight() {
+        if (batchCoords.isEmpty()) return;
+        final String[] labels = {"Auto / Inherit", "Highlight On", "Highlight Off"};
+        final Boolean[] values = {null, Boolean.TRUE, Boolean.FALSE};
+        theme.dialog(getContext(), "Batch Highlight (" + batchCoords.size() + " keys)")
+            .setItems(labels, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    Boolean v = values[which];
+                    List<List<KeySpec>> rows = getActivePageRows();
+                    for (String coord : batchCoords) {
+                        int[] rc = parseCoord(coord);
+                        if (rc != null && rc[0] < rows.size() && rc[1] < rows.get(rc[0]).size()) {
+                            rows.get(rc[0]).get(rc[1]).dynamicHighlight = v;
+                        }
+                    }
+                    listener.onSpecMutated("Batch dynamic_highlight=" + (v == null ? "auto" : String.valueOf(v)));
+                    renderAll();
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void batchEditLayerProps() {
+        if (batchCoords.isEmpty()) return;
+        final String[] labels = {
+            "Uppercase Popup: Inherit",
+            "Uppercase Popup: On",
+            "Uppercase Popup: Off",
+            "Clear SHIFT Overrides",
+            "Clear CAPS Overrides"
+        };
+        theme.dialog(getContext(), "Batch Layer Properties (" + batchCoords.size() + " keys)")
+            .setItems(labels, new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int which) {
+                    List<List<KeySpec>> rows = getActivePageRows();
+                    if (which == 0) batchSetUppercasePopup(null);
+                    else if (which == 1) batchSetUppercasePopup(Boolean.TRUE);
+                    else if (which == 2) batchSetUppercasePopup(Boolean.FALSE);
+                    else if (which == 3) {
+                        for (String coord : batchCoords) {
+                            int[] rc = parseCoord(coord);
+                            if (rc != null && rc[0] < rows.size() && rc[1] < rows.get(rc[0]).size()) {
+                                KeySpec k = rows.get(rc[0]).get(rc[1]);
+                                k.shiftChar = null;
+                                k.shiftLabel = null;
+                                k.shiftKeycode = null;
+                                k.shiftIntention = null;
+                                k.shiftPopup = null;
+                                k.shiftPopupLabels = null;
+                            }
+                        }
+                        listener.onSpecMutated("Batch clear SHIFT overrides");
+                        renderAll();
+                    } else if (which == 4) {
+                        for (String coord : batchCoords) {
+                            int[] rc = parseCoord(coord);
+                            if (rc != null && rc[0] < rows.size() && rc[1] < rows.get(rc[0]).size()) {
+                                KeySpec k = rows.get(rc[0]).get(rc[1]);
+                                k.capsChar = null;
+                                k.capsLabel = null;
+                                k.capsKeycode = null;
+                                k.capsIntention = null;
+                                k.capsPopup = null;
+                                k.capsPopupLabels = null;
+                            }
+                        }
+                        listener.onSpecMutated("Batch clear CAPS overrides");
+                        renderAll();
+                    }
+                }
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void batchSetUppercasePopup(Boolean val) {
         if (batchCoords.isEmpty()) return;
         List<List<KeySpec>> rows = getActivePageRows();
         for (String coord : batchCoords) {
@@ -1293,7 +1496,7 @@ public final class KeyboardCanvasView extends LinearLayout {
                 rows.get(rc[0]).get(rc[1]).uppercasePopup = val;
             }
         }
-        listener.onSpecMutated("Batch uppercase_popup=" + val);
+        listener.onSpecMutated("Batch uppercase_popup=" + (val == null ? "inherit" : String.valueOf(val)));
         renderAll();
     }
 

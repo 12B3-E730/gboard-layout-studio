@@ -118,6 +118,15 @@ public final class GboardBridge {
         int studioBaseXmlId,
         boolean useBasePrime
     ) { return null; }
+    public static ImeDef cloneImeDefVariantWithPrimeAndFlags(
+        ImeDef baseIme,
+        String newVariant,
+        int basePrimeXmlId,
+        int studioBaseXmlId,
+        boolean useBasePrime,
+        boolean suppressAutocorrect,
+        boolean suppressSuggestions
+    ) { return null; }
     public static Object toImmutableMap(Map<?, ?> map) { return null; }
     public static Object getExistingEntryManager(Context ctx) { return null; }
     public static boolean isEntryManagerReady(Object entryManager) { return false; }

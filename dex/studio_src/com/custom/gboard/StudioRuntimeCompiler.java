@@ -161,8 +161,12 @@ public final class StudioRuntimeCompiler {
 
         LayoutSpec effectiveSpec = spec.copy();
         effectiveSpec.rows = effectiveRows;
+        boolean suppressDecoding = effectiveSpec.suppressAutocorrect || effectiveSpec.suppressSuggestions;
         StudioRuleEngine.ExtractedRules extracted = StudioRuleEngine.extractNormalizedRules(effectiveSpec, null);
         StudioRuleEngine ruleEngine = new StudioRuleEngine(extracted);
+        if (suppressDecoding) {
+            ruleEngine.setSuppressAutocorrect(true);
+        }
 
         boolean hasBottomRow = detectBottomRow(effectiveRows, effectiveSpec);
         int rowCount = effectiveRows.size();
@@ -243,7 +247,7 @@ public final class StudioRuntimeCompiler {
                     extracted.popupCoords.contains(coord),
                     layoutHasShift, 0L,
                     shiftBit, capsBit, altBit, shiftedStates,
-                    dynLayId, dynLblId, tpl, tokens
+                    dynLayId, dynLblId, tpl, tokens, suppressDecoding
                 );
             }
         }
@@ -280,7 +284,7 @@ public final class StudioRuntimeCompiler {
                                     pageHasShift, basePageMask,
                                     shiftBit, capsBit, altBit,
                                     pageShiftedStates,
-                                    dynLayId, dynLblId, tpl, tokens
+                                    dynLayId, dynLblId, tpl, tokens, suppressDecoding
                                 );
                             }
                         }
@@ -711,7 +715,7 @@ public final class StudioRuntimeCompiler {
                 }
             }
         }
-        appendGestureActions(acts, effectiveGestures, key.gestureMeta, false, present, tpl, ctx, key.flickPopup);
+        appendGestureActions(acts, effectiveGestures, key.gestureMeta, false, present, tpl, ctx, key.flickPopup, false);
 
         return GboardBridge.buildSoftKeyDef(
             viewId,
@@ -789,7 +793,7 @@ public final class StudioRuntimeCompiler {
         if (cfg.defaultSlideLeft != null) allGestures.put("slide_left", cfg.defaultSlideLeft);
         if (key.gestures != null) allGestures.putAll(key.gestures);
 
-        appendGestureActions(acts, allGestures, key.gestureMeta, true, seenTypes, tpl, ctx, false);
+        appendGestureActions(acts, allGestures, key.gestureMeta, true, seenTypes, tpl, ctx, false, false);
 
         int layoutId;
         int[] lblLocs = new int[0];
@@ -866,7 +870,8 @@ public final class StudioRuntimeCompiler {
         int dynLayId,
         int dynLblId,
         TemplateRefs tpl,
-        StudioThemeTokens tokens
+        StudioThemeTokens tokens,
+        boolean suppressDecoding
     ) {
         String ch = key.charVal != null ? key.charVal : "";
         List<String> basePopups = key.popup != null ? key.popup : new ArrayList<String>();
@@ -895,7 +900,8 @@ public final class StudioRuntimeCompiler {
             key.gestures, key.gestureMeta, trig, key.label, key.intention, key.data,
             basePlbls, key.popupKeycode, key.popupIntention,
             isDynTarget, forceRect, seedPopup, multiTouch, alpha, tpl, tokens,
-            key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
+            key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon,
+            suppressDecoding
         );
         GboardBridge.addKeyMapping(mappingBuilder, viewId, baseSk, new long[] {baseStateMask});
 
@@ -961,7 +967,8 @@ public final class StudioRuntimeCompiler {
                 null, shiftResolved.label, shiftResolved.intention, null,
                 shiftResolved.popupLabels, shiftResolved.popupKeycode, shiftResolved.popupIntention,
                 isDynTarget, forceRect, seedPopup, multiTouch, alpha, tpl, tokens,
-                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon,
+                suppressDecoding
             );
             long[] shTargetStates = capsDiffers ? new long[] {baseStateMask | shiftBit} : shiftedStates;
             GboardBridge.addKeyMapping(mappingBuilder, viewId, shiftSk, shTargetStates);
@@ -977,7 +984,8 @@ public final class StudioRuntimeCompiler {
                 null, capsResolved.label, capsResolved.intention, null,
                 capsResolved.popupLabels, capsResolved.popupKeycode, capsResolved.popupIntention,
                 isDynTarget, forceRect, seedPopup, multiTouch, alpha, tpl, tokens,
-                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon,
+                suppressDecoding
             );
             GboardBridge.addKeyMapping(mappingBuilder, viewId, capsSk, new long[] {baseStateMask | capsBit});
         }
@@ -1006,7 +1014,8 @@ public final class StudioRuntimeCompiler {
                 altLayer != null ? altLayer.popupKeycode : null,
                 altLayer != null ? altLayer.popupIntention : null,
                 isDynTarget, false, false, multiTouch, alpha, tpl, tokens,
-                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon
+                key.slideSensitivity, key.popupTiming, key.flickPopup, key.flickCenterLabel, key.icon,
+                suppressDecoding
             );
             GboardBridge.addKeyMapping(mappingBuilder, viewId, altSk, new long[] {baseStateMask | altBit});
         }
@@ -1032,7 +1041,8 @@ public final class StudioRuntimeCompiler {
                     null, null, null, stSpec.label, stSpec.intention, null,
                     stSpec.popupLabels, stSpec.popupKeycode, stSpec.popupIntention,
                     isDynTarget, false, false, multiTouch, alpha, tpl, tokens,
-                    null, null, false, null, key.icon
+                    null, null, false, null, key.icon,
+                    suppressDecoding
                 );
                 GboardBridge.addKeyMapping(mappingBuilder, viewId, extraSk, combined);
             }
@@ -1081,7 +1091,8 @@ public final class StudioRuntimeCompiler {
         Set<String> seenTypes,
         TemplateRefs tpl,
         Context ctx,
-        boolean flickPopup
+        boolean flickPopup,
+        boolean suppressDecoding
     ) {
         if ((gestures == null || gestures.isEmpty()) && (gestureMeta == null || gestureMeta.isEmpty())) return;
         for (String prop : StudioLayoutModel.VALID_GESTURE_PROPS) {
@@ -1091,7 +1102,7 @@ public final class StudioRuntimeCompiler {
             GestureMeta gm = gestureMeta != null ? gestureMeta.get(prop) : null;
             if ((gval == null || gval.isEmpty()) && (gm == null || gm.isEmpty())) continue;
             if (skipDuplicates && seenTypes != null && seenTypes.contains(at)) continue;
-            ActionDef ga = buildGestureAction(at, gval, gm, tpl, ctx, flickPopup);
+            ActionDef ga = buildGestureAction(at, gval, gm, tpl, ctx, flickPopup, suppressDecoding);
             if (ga != null) {
                 acts.add(ga);
                 if (seenTypes != null) seenTypes.add(at);
@@ -1127,7 +1138,8 @@ public final class StudioRuntimeCompiler {
         String popupTiming,
         boolean flickPopup,
         String flickCenterLabel,
-        String iconRef
+        String iconRef,
+        boolean suppressDecoding
     ) {
         String[] split = StudioTextUtils.splitDiacriticCharAndLabel(rawChar, labelOverride);
         String cleanCh = split[0];
@@ -1158,6 +1170,10 @@ public final class StudioRuntimeCompiler {
 
         if (explicitIntent != null && !explicitIntent.isEmpty()) {
             intentName = StudioTextUtils.normalizeIntentionToken(explicitIntent);
+        }
+        if (suppressDecoding && ("ALPHABET".equalsIgnoreCase(kcName) || "DECODE".equalsIgnoreCase(intentName))) {
+            kcName = "PLAIN_TEXT";
+            intentName = "COMMIT";
         }
 
         boolean usableOverride = dataOverride != null && !dataOverride.isEmpty() && !StockLayoutImporter.hasPua(dataOverride);
@@ -1198,7 +1214,7 @@ public final class StudioRuntimeCompiler {
             false
         ));
 
-        appendGestureActions(acts, gestures, gestureMeta, false, null, tpl, ctx, flickPopup);
+        appendGestureActions(acts, gestures, gestureMeta, false, null, tpl, ctx, flickPopup, suppressDecoding);
 
         boolean hasCustomLp = gestures != null && gestures.containsKey("long_press")
             && gestures.get("long_press") != null && !gestures.get("long_press").isEmpty();
@@ -1214,10 +1230,13 @@ public final class StudioRuntimeCompiler {
 
             int cnt = pDatas.size();
             String lpKcName = (popupKeycode != null && !popupKeycode.isEmpty()) ? popupKeycode.trim() : "PLAIN_TEXT";
+            if (suppressDecoding && "ALPHABET".equalsIgnoreCase(lpKcName)) {
+                lpKcName = "PLAIN_TEXT";
+            }
             int lpKc = GboardBridge.resolveKeyCode(lpKcName);
-            String lpDefIntent = ("ALPHABET".equalsIgnoreCase(lpKcName)
+            String lpDefIntent = (!suppressDecoding && ("ALPHABET".equalsIgnoreCase(lpKcName)
                 || "DEAD_KEY".equalsIgnoreCase(lpKcName)
-                || "ALPHABET_LONG_PRESS".equalsIgnoreCase(lpKcName)) ? "DECODE" : "COMMIT";
+                || "ALPHABET_LONG_PRESS".equalsIgnoreCase(lpKcName))) ? "DECODE" : "COMMIT";
 
             List<String> normIntents = StudioTextUtils.normalizeIntentionList(popupIntention, ",", cnt);
             int[] lpKcs = new int[cnt];
@@ -1236,6 +1255,9 @@ public final class StudioRuntimeCompiler {
                     lpInts[i] = normIntents.get(0);
                 } else {
                     lpInts[i] = lpDefIntent;
+                }
+                if (suppressDecoding && "DECODE".equalsIgnoreCase(lpInts[i])) {
+                    lpInts[i] = "COMMIT";
                 }
             }
             int popLayout = tpl.rectPopupLayoutId;
@@ -1327,7 +1349,8 @@ public final class StudioRuntimeCompiler {
         GestureMeta gm,
         TemplateRefs tpl,
         Context ctx,
-        boolean flickPopup
+        boolean flickPopup,
+        boolean suppressDecoding
     ) {
         int slidePopupLayId = 0;
         if (gm != null && gm.popupLayout != null && !gm.popupLayout.isEmpty() && ctx != null) {
@@ -1345,8 +1368,13 @@ public final class StudioRuntimeCompiler {
             String intent = null;
             Object dataObj = null;
             String lblStr = (gm.label != null && !gm.label.isEmpty()) ? gm.label : null;
-            if (gm.keycode != null && !gm.keycode.isEmpty()) {
-                kc = GboardBridge.resolveKeyCode(resolveExplicitKeyCode(gm.keycode));
+            String gmKcName = (gm.keycode != null && !gm.keycode.isEmpty())
+                ? resolveExplicitKeyCode(gm.keycode) : null;
+            if (suppressDecoding && "ALPHABET".equalsIgnoreCase(gmKcName)) {
+                gmKcName = "PLAIN_TEXT";
+            }
+            if (gmKcName != null && !gmKcName.isEmpty()) {
+                kc = GboardBridge.resolveKeyCode(gmKcName);
             }
             if (gm.intention != null && !gm.intention.isEmpty()) {
                 intent = StudioTextUtils.normalizeIntentionToken(gm.intention);
@@ -1367,16 +1395,23 @@ public final class StudioRuntimeCompiler {
                         lblStr = split[1] != null ? split[1] : cleanData;
                     }
                     if (kc == 0) {
-                        kc = GboardBridge.resolveKeyCode(StudioTextUtils.resolveCharAction(cleanData)[0]);
+                        String resKc = StudioTextUtils.resolveCharAction(cleanData)[0];
+                        if (suppressDecoding && "ALPHABET".equalsIgnoreCase(resKc)) {
+                            resKc = "PLAIN_TEXT";
+                        }
+                        kc = GboardBridge.resolveKeyCode(resKc);
                     }
                     if (intent == null) {
-                        if ("PLAIN_TEXT".equalsIgnoreCase(gm.keycode)) {
+                        if ("PLAIN_TEXT".equalsIgnoreCase(gmKcName)) {
                             intent = "COMMIT";
-                        } else if (gm.keycode == null || "ALPHABET".equalsIgnoreCase(gm.keycode)) {
-                            intent = StudioTextUtils.resolveCharAction(cleanData)[1];
+                        } else if (gmKcName == null || "ALPHABET".equalsIgnoreCase(gmKcName)) {
+                            intent = suppressDecoding ? "COMMIT" : StudioTextUtils.resolveCharAction(cleanData)[1];
                         }
                     }
                 }
+            }
+            if (suppressDecoding && "DECODE".equalsIgnoreCase(intent)) {
+                intent = "COMMIT";
             }
             if (kc == 0) {
                 kc = GboardBridge.resolveKeyCode("PLAIN_TEXT");
@@ -1426,9 +1461,11 @@ public final class StudioRuntimeCompiler {
         String cleanData = split[0];
         String visLbl = split[1] != null ? split[1] : cleanData;
         String[] actRes = StudioTextUtils.resolveCharAction(cleanData);
-        int kc = GboardBridge.resolveKeyCode(actRes[0]);
+        String gKcName = (suppressDecoding && "ALPHABET".equalsIgnoreCase(actRes[0])) ? "PLAIN_TEXT" : actRes[0];
+        String gIntent = (suppressDecoding && "DECODE".equalsIgnoreCase(actRes[1])) ? "COMMIT" : actRes[1];
+        int kc = GboardBridge.resolveKeyCode(gKcName);
         return GboardBridge.buildActionDef(
-            actionType, new int[] {kc}, new String[] {actRes[1]}, new Object[] {actRes[2]},
+            actionType, new int[] {kc}, new String[] {gIntent}, new Object[] {actRes[2]},
             new String[] {visLbl}, null, slidePopupLayId, false, false, false
         );
     }
@@ -1618,11 +1655,12 @@ public final class StudioRuntimeCompiler {
     }
 
     private static KeyboardViewDef.MotionEventHandlerInfo[] chooseMotionHandlers(KeyboardViewDef tplBodyView, LayoutSpec spec) {
+        boolean allowGestureTyping = spec.gestureTyping && !(spec.suppressAutocorrect || spec.suppressSuggestions);
         if (spec.motionEventHandlers != null && !spec.motionEventHandlers.isEmpty()) {
             List<KeyboardViewDef.MotionEventHandlerInfo> out = new ArrayList<>();
             for (MotionHandlerSpec mh : spec.motionEventHandlers) {
                 if (mh == null || mh.className == null || mh.className.isEmpty()) continue;
-                if (!spec.gestureTyping && mh.className.contains("GestureMotionEventHandler")) continue;
+                if (!allowGestureTyping && mh.className.contains("GestureMotionEventHandler")) continue;
                 out.add(new KeyboardViewDef.MotionEventHandlerInfo(mh.className, mh.preferenceKey, mh.reversePreference));
             }
             if (!out.isEmpty()) {
@@ -1631,7 +1669,7 @@ public final class StudioRuntimeCompiler {
         }
         boolean isPrime = spec.keyboardClass == null || spec.keyboardClass.isEmpty() || spec.keyboardClass.contains("PrimeKeyboard");
         if (isPrime && tplBodyView != null && tplBodyView.j != null && tplBodyView.j.length > 0) {
-            if (spec.gestureTyping) {
+            if (allowGestureTyping) {
                 boolean hasDedicatedTapHandler = false;
                 for (KeyboardViewDef.MotionEventHandlerInfo h : tplBodyView.j) {
                     if (h != null && h.b != null && (h.b.contains("LatinMotionEventHandler")

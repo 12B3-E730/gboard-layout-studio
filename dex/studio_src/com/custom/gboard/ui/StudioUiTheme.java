@@ -681,8 +681,8 @@ public final class StudioUiTheme {
                     }
                     cap.setText(lbl);
                     cap.setTextColor(isDyn ? okText : (k.special != null ? kbFuncText : kbCharText));
-                    if (customTf != null) {
-                        StudioFontManager.applyToTextView(cap, customTf, false, 1.0f);
+                    if (customTf != null || Math.abs(spec.fontBaselineOffset) > 0.01f) {
+                        StudioFontManager.applyToTextView(cap, customTf, false, 1.0f, spec.fontBaselineOffset);
                     }
                 }
                 LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, (float) k.effectiveWeight());

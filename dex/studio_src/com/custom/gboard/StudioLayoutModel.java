@@ -482,6 +482,8 @@ public final class StudioLayoutModel {
         public String recentKeyLayout;
         public boolean uppercasePopup = true;
         public boolean gestureTyping = true;
+        public boolean suppressAutocorrect = false;
+        public boolean suppressSuggestions = false;
         public Boolean overrideMotionHandlers;
         public List<MotionHandlerSpec> motionEventHandlers = new ArrayList<>();
         public String dynamicLayout;
@@ -492,6 +494,8 @@ public final class StudioLayoutModel {
         public String fontFile;
         public String fontName;
         public float fontScale = 1.0f;
+        public float fontBaselineOffset = 0.0f;
+        public String groupTag;
         public List<List<KeySpec>> rows = new ArrayList<>();
         public Map<String, List<List<KeySpec>>> altPages = new LinkedHashMap<>();
         public List<ConditionSpec> conditions = new ArrayList<>();
@@ -516,6 +520,8 @@ public final class StudioLayoutModel {
             c.recentKeyLayout = recentKeyLayout;
             c.uppercasePopup = uppercasePopup;
             c.gestureTyping = gestureTyping;
+            c.suppressAutocorrect = suppressAutocorrect;
+            c.suppressSuggestions = suppressSuggestions;
             c.overrideMotionHandlers = overrideMotionHandlers;
             for (MotionHandlerSpec mh : motionEventHandlers) {
                 if (mh != null) c.motionEventHandlers.add(mh.copy());
@@ -528,6 +534,8 @@ public final class StudioLayoutModel {
             c.fontFile = fontFile;
             c.fontName = fontName;
             c.fontScale = fontScale;
+            c.fontBaselineOffset = fontBaselineOffset;
+            c.groupTag = groupTag;
             c.rows = cloneRows(rows);
             for (Map.Entry<String, List<List<KeySpec>>> en : altPages.entrySet()) {
                 c.altPages.put(en.getKey(), cloneRows(en.getValue()));

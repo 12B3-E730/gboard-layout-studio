@@ -30,6 +30,19 @@ public final class StudioValidator {
         if (!Float.isFinite(spec.candidateTextSizeRatio) || spec.candidateTextSizeRatio <= 0.0f) {
             res.errors.add("'candidate_text_size_ratio' must be a finite positive number.");
         }
+        if (!Float.isFinite(spec.fontBaselineOffset)
+            || spec.fontBaselineOffset < -20.0f
+            || spec.fontBaselineOffset > 20.0f) {
+            res.errors.add("'font_baseline_offset' must be a finite number between -20.0 and 20.0.");
+        }
+        if (spec.variant != null && !spec.variant.isEmpty() && !StudioTextUtils.isValidAsciiSlug(spec.variant)) {
+            res.warnings.add("'variant' ('" + spec.variant + "') should contain only [a-z0-9_]. Suggested: '"
+                + StudioTextUtils.sanitizeAsciiSlug(spec.variant) + "'.");
+        }
+        if (spec.name != null && !spec.name.isEmpty() && !StudioTextUtils.isValidAsciiSlug(spec.name)) {
+            res.warnings.add("'name' ('" + spec.name + "') should contain only [a-z0-9_]. Suggested: '"
+                + StudioTextUtils.sanitizeAsciiSlug(spec.name) + "'.");
+        }
         if (spec.persistentStates != null && !spec.persistentStates.isEmpty()
             && !spec.persistentStates.equalsIgnoreCase("NONE")
             && !spec.persistentStates.equalsIgnoreCase("BASE")

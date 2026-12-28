@@ -19,6 +19,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import com.custom.gboard.StudioFontManager;
 import com.custom.gboard.StudioFontManager.FontEntry;
@@ -27,6 +28,7 @@ import com.custom.gboard.StudioLayoutModel.ConditionSpec;
 import com.custom.gboard.StudioLayoutModel.KeySpec;
 import com.custom.gboard.StudioLayoutModel.LayoutSpec;
 import com.custom.gboard.StudioRuleEngine;
+import com.custom.gboard.StudioStore;
 import com.custom.gboard.StudioTextUtils;
 import com.custom.gboard.StudioValidator;
 import com.custom.gboard.StudioXmlExporter;
@@ -84,6 +86,8 @@ public final class LayoutSettingsView extends LinearLayout {
     private final String[] previewCtxState = new String[] {""};
     private final String[] previewModeState = new String[] {""};
     private final boolean[] previewShiftState = new boolean[] {false};
+    private EditText variantSlugEt;
+    private EditText internalIdEt;
 
     public LayoutSettingsView(Context ctx, StudioUiTheme theme, Listener listener) {
         super(ctx);
@@ -138,7 +142,31 @@ public final class LayoutSettingsView extends LinearLayout {
         }
     }
 
+    public void sanitizeIdentityFields() {
+        if (spec == null) return;
+        String cleanVar = StudioTextUtils.sanitizeAsciiSlug(spec.variant);
+        String cleanName = StudioTextUtils.sanitizeAsciiSlug(spec.name);
+        boolean changed = !cleanVar.equals(spec.variant) || !cleanName.equals(spec.name);
+        spec.variant = cleanVar;
+        spec.name = cleanName;
+        boolean prevBind = isBinding;
+        isBinding = true;
+        try {
+            if (variantSlugEt != null && !cleanVar.equals(variantSlugEt.getText().toString())) {
+                variantSlugEt.setText(cleanVar);
+            }
+            if (internalIdEt != null && !cleanName.equals(internalIdEt.getText().toString())) {
+                internalIdEt.setText(cleanName);
+            }
+        } finally {
+            isBinding = prevBind;
+        }
+        if (changed) listener.onSpecMutated("Sanitize ASCII slugs");
+    }
+
     // --- Tab 2: Settings ---
+
+    private static final float[] CANDIDATE_SCALE_PRESETS = {0.75f, 0.90f, 1.00f, 1.15f, 1.30f, 1.50f};
 
     private void renderSettingsMode() {
         final Context ctx = getContext();
@@ -158,7 +186,7 @@ public final class LayoutSettingsView extends LinearLayout {
         vnPair.setOrientation(HORIZONTAL);
         LinearLayout vCol = new LinearLayout(ctx);
         vCol.setOrientation(VERTICAL);
-        addStrInput(vCol, theme.fieldLabel("Variant Slug", "variant"), spec.variant, new Setter() {
+        variantSlugEt = addSlugInput(vCol, theme.fieldLabel("Variant Slug", "variant"), spec.variant, new Setter() {
             @Override public void set(String v) {
                 spec.variant = v.trim();
                 listener.onSpecMutated("Edit variant");
@@ -170,7 +198,7 @@ public final class LayoutSettingsView extends LinearLayout {
 
         LinearLayout nCol = new LinearLayout(ctx);
         nCol.setOrientation(VERTICAL);
-        addStrInput(nCol, theme.fieldLabel("Internal Identifier", "name"), spec.name, new Setter() {
+        internalIdEt = addSlugInput(nCol, theme.fieldLabel("Internal Identifier", "name"), spec.name, new Setter() {
             @Override public void set(String v) {
                 spec.name = v.trim();
                 listener.onSpecMutated("Edit name");
@@ -178,6 +206,15 @@ public final class LayoutSettingsView extends LinearLayout {
         });
         vnPair.addView(nCol, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         genBody.addView(vnPair);
+
+        addStrInput(genBody, theme.fieldLabel("Group / Variant Tag (optional)", "group_tag"),
+            nonEmpty(spec.groupTag, ""), new Setter() {
+                @Override public void set(String v) {
+                    String t = v != null ? v.trim() : "";
+                    spec.groupTag = t.isEmpty() ? null : t;
+                    listener.onSpecMutated("Edit group_tag");
+                }
+            });
 
         addStrInput(genBody, theme.fieldLabel("Language Code", "language"), spec.language, new Setter() {
             @Override public void set(String v) {
@@ -213,17 +250,88 @@ public final class LayoutSettingsView extends LinearLayout {
             }
         });
 
-        addStrInput(genBody, theme.fieldLabel("Suggestion Text Scale (0.1–5.0)", "candidate_text_size_ratio"), String.valueOf(spec.candidateTextSizeRatio), new Setter() {
-            @Override public void set(String v) {
-                try {
-                    float f = Float.parseFloat(v.trim());
-                    if (f > 0f && f <= 5f) {
-                        spec.candidateTextSizeRatio = f;
-                        listener.onSpecMutated("Edit candidate ratio");
-                    }
-                } catch (NumberFormatException ignored) {}
+        // Suggestion Text Scale Slider (0.50x to 2.00x, step 0.05) + preset chips
+        final float clampedRatio = Math.max(0.50f, Math.min(2.00f, spec.candidateTextSizeRatio > 0f ? spec.candidateTextSizeRatio : 1.0f));
+        LinearLayout ratioHdr = new LinearLayout(ctx);
+        ratioHdr.setOrientation(HORIZONTAL);
+        ratioHdr.setGravity(Gravity.CENTER_VERTICAL);
+        ratioHdr.setPadding(0, theme.dp(8), 0, theme.dp(2));
+        TextView ratioLbl = theme.label(ctx, theme.fieldLabel("Suggestion Text Scale", "candidate_text_size_ratio"), 11.5f, true, theme.textSecondary);
+        ratioLbl.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ratioHdr.addView(ratioLbl);
+        final TextView ratioReadout = theme.label(ctx, String.format(Locale.US, "%.2fx", clampedRatio), 12f, true, theme.accent);
+        ratioHdr.addView(ratioReadout);
+        genBody.addView(ratioHdr);
+
+        final SeekBar ratioBar = new SeekBar(ctx);
+        ratioBar.setMax(30); // (2.00 - 0.50) / 0.05
+        ratioBar.setProgress(Math.round((clampedRatio - 0.50f) / 0.05f));
+        ratioBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                float val = 0.50f + progress * 0.05f;
+                ratioReadout.setText(String.format(Locale.US, "%.2fx", val));
+                if (!isBinding && fromUser) {
+                    spec.candidateTextSizeRatio = val;
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                if (isBinding) return;
+                float val = 0.50f + sb.getProgress() * 0.05f;
+                spec.candidateTextSizeRatio = val;
+                listener.onSpecMutated("Set candidate ratio " + String.format(Locale.US, "%.2fx", val));
+                render();
             }
         });
+        genBody.addView(ratioBar);
+
+        HorizontalScrollView rhs = new HorizontalScrollView(ctx);
+        rhs.setHorizontalScrollBarEnabled(false);
+        LinearLayout rStrip = new LinearLayout(ctx);
+        rStrip.setOrientation(HORIZONTAL);
+        rStrip.setPadding(0, theme.dp(3), 0, theme.dp(6));
+        for (final float preset : CANDIDATE_SCALE_PRESETS) {
+            boolean sel = Math.abs(spec.candidateTextSizeRatio - preset) < 0.025f;
+            TextView pill = theme.pillButton(ctx, String.format(Locale.US, "%.2fx", preset), sel);
+            pill.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    spec.candidateTextSizeRatio = preset;
+                    listener.onSpecMutated("Set candidate ratio " + String.format(Locale.US, "%.2fx", preset));
+                    render();
+                }
+            });
+            LayoutParams plp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = theme.dp(5);
+            rStrip.addView(pill, plp);
+        }
+        rhs.addView(rStrip);
+        genBody.addView(rhs);
+
+        LayoutParams swGap = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swGap.topMargin = theme.dp(6);
+        genBody.addView(theme.switchRow(ctx,
+            theme.fieldLabel("Suppress Auto-Correction", "suppress_autocorrect"),
+            "Disable automatic word replacement while this layout is active",
+            spec.suppressAutocorrect,
+            new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton b, boolean chk) {
+                    if (isBinding) return;
+                    spec.suppressAutocorrect = chk;
+                    listener.onSpecMutated("Toggle suppress_autocorrect");
+                }
+            }), swGap);
+
+        genBody.addView(theme.switchRow(ctx,
+            theme.fieldLabel("Suppress Suggestion Strip", "suppress_suggestions"),
+            "Hide suggestion commits when typing with this layout",
+            spec.suppressSuggestions,
+            new CompoundButton.OnCheckedChangeListener() {
+                @Override public void onCheckedChanged(CompoundButton b, boolean chk) {
+                    if (isBinding) return;
+                    spec.suppressSuggestions = chk;
+                    listener.onSpecMutated("Toggle suppress_suggestions");
+                }
+            }), swGap);
 
         CheckBox cbUp = new CheckBox(ctx);
         cbUp.setText("Uppercase Shift Popups Automatically");
@@ -262,6 +370,17 @@ public final class LayoutSettingsView extends LinearLayout {
         LayoutParams fclp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fclp.topMargin = theme.dp(10);
         bodyContainer.addView(fontCard, fclp);
+
+        // 1c. Promoted App & Input Auto-Rules Card
+        LinearLayout autoCard = buildAutoRulesCard(ctx);
+        LayoutParams aclp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aclp.topMargin = theme.dp(10);
+        bodyContainer.addView(autoCard, aclp);
+
+        // Gate developer-only metadata and <if> conditions behind Developer Schema Labels
+        if (!StudioStore.isDevLabels(ctx)) {
+            return;
+        }
 
         // 2. Gboard Engine, States & Interpreters Card
         LinearLayout engBody = new LinearLayout(ctx);
@@ -492,6 +611,127 @@ public final class LayoutSettingsView extends LinearLayout {
         qBtns.addView(fastRuleAfterBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.7f));
         quickCard.addView(qBtns, qblp);
         bodyContainer.addView(quickCard, gap);
+
+        // 1c. Class & Pattern Rules (dynamic_rules.patterns)
+        final JSONArray patternsArr = StudioDynamicBuilder.getPatterns(spec);
+        int pCount = patternsArr.length();
+        LinearLayout patCard = theme.card(ctx, 12);
+        LinearLayout pHdr = new LinearLayout(ctx);
+        pHdr.setOrientation(HORIZONTAL);
+        pHdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView pTitle = theme.sectionTitle(ctx, "Class & Pattern Rules (patterns: " + pCount + ")");
+        pTitle.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        pHdr.addView(pTitle);
+        patCard.addView(pHdr);
+        patCard.addView(theme.label(ctx,
+            "Define reusable trigger-class or parallel character-map rules. Expanded cleanly into runtime rules.",
+            11.5f, false, theme.textSecondary));
+
+        LinearLayout pBtns = new LinearLayout(ctx);
+        pBtns.setOrientation(HORIZONTAL);
+        LayoutParams pblp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pblp.topMargin = theme.dp(6);
+        TextView addAppBtn = theme.actionChip(ctx, "add", "+ Append / Combining", true, new OnClickListener() {
+            @Override public void onClick(View v) {
+                StudioDynamicBuilder.openPatternRuleBuilderDialog(ctx, theme, spec, "append", -1,
+                    new StudioDynamicBuilder.OnApplied() {
+                        @Override public void onApplied(String reason) {
+                            listener.onSpecMutated(reason);
+                            render();
+                        }
+                    });
+            }
+        });
+        LayoutParams papLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        papLp.rightMargin = theme.dp(6);
+        pBtns.addView(addAppBtn, papLp);
+
+        TextView addMapBtn = theme.actionChip(ctx, "add", "+ Character Map", false, new OnClickListener() {
+            @Override public void onClick(View v) {
+                StudioDynamicBuilder.openPatternRuleBuilderDialog(ctx, theme, spec, "charmap", -1,
+                    new StudioDynamicBuilder.OnApplied() {
+                        @Override public void onApplied(String reason) {
+                            listener.onSpecMutated(reason);
+                            render();
+                        }
+                    });
+            }
+        });
+        pBtns.addView(addMapBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        patCard.addView(pBtns, pblp);
+
+        for (int i = 0; i < pCount; i++) {
+            final int pIdx = i;
+            final JSONObject po = patternsArr.optJSONObject(i);
+            if (po == null) continue;
+            final String pType = po.optString("type", "append");
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(VERTICAL);
+            row.setBackground(theme.roundRect(theme.bgPage, 8f, theme.border, 0.7f));
+            row.setPadding(theme.dp(9), theme.dp(7), theme.dp(9), theme.dp(7));
+
+            TextView badge = theme.badge(ctx, StudioDynamicBuilder.describePattern(po),
+                theme.bgKeyDynamic, theme.okText);
+            badge.setTextSize(11f);
+            row.addView(badge);
+
+            LinearLayout acts = new LinearLayout(ctx);
+            acts.setOrientation(HORIZONTAL);
+            acts.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            LayoutParams alps = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alps.topMargin = theme.dp(5);
+
+            TextView flatBtn = theme.pillButton(ctx, "Flatten", false);
+            flatBtn.setTextSize(10.5f);
+            flatBtn.setPadding(theme.dp(9), theme.dp(4), theme.dp(9), theme.dp(4));
+            flatBtn.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) {
+                    StudioDynamicBuilder.compilePatternToFlatRules(spec, pIdx);
+                    listener.onSpecMutated("Flatten pattern rule to flat rules");
+                    render();
+                }
+            });
+            LayoutParams actGap = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actGap.rightMargin = theme.dp(5);
+            acts.addView(flatBtn, actGap);
+
+            View editB = theme.iconButton(ctx, "edit", "E", 26, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+                @Override public void onClick(View v) {
+                    StudioDynamicBuilder.openPatternRuleBuilderDialog(ctx, theme, spec, pType, pIdx,
+                        new StudioDynamicBuilder.OnApplied() {
+                            @Override public void onApplied(String reason) {
+                                listener.onSpecMutated(reason);
+                                render();
+                            }
+                        });
+                }
+            });
+            acts.addView(editB, actGap);
+
+            View dupB = theme.iconButton(ctx, "copy", "C", 26, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+                @Override public void onClick(View v) {
+                    StudioDynamicBuilder.duplicatePattern(spec, pIdx);
+                    listener.onSpecMutated("Duplicate pattern rule");
+                    render();
+                }
+            });
+            acts.addView(dupB, actGap);
+
+            View delB = theme.iconButton(ctx, "delete", "X", 26, theme.errorBg, theme.errorText, 0, new OnClickListener() {
+                @Override public void onClick(View v) {
+                    StudioDynamicBuilder.deletePattern(spec, pIdx);
+                    listener.onSpecMutated("Delete pattern rule");
+                    render();
+                }
+            });
+            acts.addView(delB);
+
+            row.addView(acts, alps);
+            LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = theme.dp(6);
+            patCard.addView(row, rlp);
+        }
+        bodyContainer.addView(patCard, gap);
 
         // 2. Named Modes (dynamic_rules.modes)
         JSONObject modesObj = spec.dynamicRules != null ? spec.dynamicRules.optJSONObject("modes") : null;
@@ -1291,6 +1531,7 @@ public final class LayoutSettingsView extends LinearLayout {
 
         final Typeface activeTf = StudioFontManager.resolveTypeface(ctx, spec);
         final float activeScale = StudioFontManager.clampScale(spec.fontScale);
+        final float activeOffset = StudioFontManager.clampBaselineOffset(spec.fontBaselineOffset);
         final String curRef = spec.fontFile != null ? spec.fontFile.trim() : "";
 
         // Live font preview surface card
@@ -1300,17 +1541,13 @@ public final class LayoutSettingsView extends LinearLayout {
         int pp = theme.dp(10);
         previewBox.setPadding(pp, pp, pp, pp);
 
-        TextView sampleTv = new TextView(ctx);
+        final TextView sampleTv = new TextView(ctx);
         sampleTv.setText("Aa Bb Cc  •  0123  •  Qwerty");
         sampleTv.setTextColor(theme.textPrimary);
         sampleTv.setTextSize(16f);
         sampleTv.setSingleLine(true);
         sampleTv.setEllipsize(TextUtils.TruncateAt.END);
-        if (activeTf != null) {
-            StudioFontManager.applyToTextView(sampleTv, activeTf, false, activeScale);
-        } else if (Math.abs(activeScale - 1.0f) > 0.005f) {
-            StudioFontManager.applyToTextView(sampleTv, null, false, activeScale);
-        }
+        StudioFontManager.applyToTextView(sampleTv, activeTf, false, activeScale, activeOffset);
         previewBox.addView(sampleTv);
 
         String srcHint;
@@ -1342,12 +1579,13 @@ public final class LayoutSettingsView extends LinearLayout {
         });
         actRow.addView(importBtn, clp);
 
-        if (StudioFontManager.hasCustomFont(spec)) {
+        if (StudioFontManager.hasCustomFont(spec) || Math.abs(activeOffset) > 0.1f) {
             TextView resetBtn = theme.actionChip(ctx, "close", "Reset", false, new OnClickListener() {
                 @Override public void onClick(View v) {
                     spec.fontFile = null;
                     spec.fontName = null;
                     spec.fontScale = 1.0f;
+                    spec.fontBaselineOffset = 0.0f;
                     listener.onSpecMutated("Reset keyboard font");
                     StudioUiTheme.showSnackbar(LayoutSettingsView.this, "Reset font to Gboard Default");
                     render();
@@ -1383,6 +1621,55 @@ public final class LayoutSettingsView extends LinearLayout {
         }
         shs.addView(scStrip);
         fontBody.addView(shs);
+
+        // Baseline Y-Offset Slider (-20% to +20%, progress 0..40, default 20 = 0%)
+        LinearLayout offHdr = new LinearLayout(ctx);
+        offHdr.setOrientation(HORIZONTAL);
+        offHdr.setGravity(Gravity.CENTER_VERTICAL);
+        offHdr.setPadding(0, theme.dp(10), 0, theme.dp(2));
+        TextView offTitle = theme.label(ctx, theme.fieldLabel("Baseline Y-Offset", "font_baseline_offset"), 11.5f, true, theme.textSecondary);
+        offTitle.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        offHdr.addView(offTitle);
+        final TextView offReadout = theme.label(ctx, formatSignedPct(activeOffset), 12f, true, theme.accent);
+        offHdr.addView(offReadout);
+
+        TextView offReset = theme.pillButton(ctx, "0%", Math.abs(activeOffset) < 0.5f);
+        offReset.setTextSize(10.5f);
+        offReset.setPadding(theme.dp(8), theme.dp(3), theme.dp(8), theme.dp(3));
+        LayoutParams orlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        orlp.leftMargin = theme.dp(6);
+        offHdr.addView(offReset, orlp);
+        fontBody.addView(offHdr);
+
+        final SeekBar offBar = new SeekBar(ctx);
+        offBar.setMax(40);
+        offBar.setProgress(Math.round(activeOffset) + 20);
+        offBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                float pct = StudioFontManager.clampBaselineOffset(progress - 20f);
+                offReadout.setText(formatSignedPct(pct));
+                StudioFontManager.applyToTextView(sampleTv, activeTf, false, activeScale, pct);
+                if (!isBinding && fromUser) {
+                    spec.fontBaselineOffset = pct;
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar sb) {}
+            @Override public void onStopTrackingTouch(SeekBar sb) {
+                if (isBinding) return;
+                float pct = StudioFontManager.clampBaselineOffset(sb.getProgress() - 20f);
+                spec.fontBaselineOffset = pct;
+                listener.onSpecMutated("Set baseline offset " + formatSignedPct(pct));
+                render();
+            }
+        });
+        offReset.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                spec.fontBaselineOffset = 0.0f;
+                listener.onSpecMutated("Reset baseline offset 0%");
+                render();
+            }
+        });
+        fontBody.addView(offBar);
 
         return theme.collapsibleCard(
             ctx,
@@ -1562,6 +1849,198 @@ public final class LayoutSettingsView extends LinearLayout {
 
     private interface Setter {
         void set(String v);
+    }
+
+    private static String formatSignedPct(float pct) {
+        int r = Math.round(pct);
+        return (r > 0 ? "+" : "") + r + "%";
+    }
+
+    private LinearLayout buildAutoRulesCard(final Context ctx) {
+        StudioStore.StudioIndex idx = StudioStore.loadIndex(ctx);
+        final List<Map.Entry<String, String>> mine = new ArrayList<>();
+        int total = idx.autoRules != null ? idx.autoRules.size() : 0;
+        if (idx.autoRules != null && spec.studioId != null) {
+            for (Map.Entry<String, String> en : idx.autoRules.entrySet()) {
+                if (spec.studioId.equals(en.getValue())) mine.add(en);
+            }
+        }
+
+        LinearLayout body = new LinearLayout(ctx);
+        body.setOrientation(VERTICAL);
+        LinearLayout hdr = new LinearLayout(ctx);
+        hdr.setOrientation(HORIZONTAL);
+        hdr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView hint = theme.label(ctx,
+            mine.size() + " rule(s) for this layout • " + total + " total across all layouts",
+            11.5f, false, theme.textSecondary);
+        hint.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hdr.addView(hint);
+        hdr.addView(theme.actionChip(ctx, "add", "+ Add Rule", true, new OnClickListener() {
+            @Override public void onClick(View v) { showAutoRuleDialog(null); }
+        }));
+        body.addView(hdr);
+
+        if (mine.isEmpty()) {
+            TextView empty = theme.label(ctx,
+                "Automatically activate this layout for specific apps (pkg:...) or input types (type:email, type:number, ...).",
+                11.5f, false, theme.textSecondary);
+            empty.setPadding(0, theme.dp(6), 0, 0);
+            body.addView(empty);
+        } else {
+            for (final Map.Entry<String, String> en : mine) {
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(theme.roundRect(theme.bgSurfaceAlt, 8f, theme.border, 0.7f));
+                row.setPadding(theme.dp(10), theme.dp(7), theme.dp(8), theme.dp(7));
+                TextView tv = theme.label(ctx, en.getKey(), 12.5f, true, theme.textPrimary);
+                tv.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                row.addView(tv);
+                row.addView(theme.iconButton(ctx, "edit", "E", 26, theme.bgSurface, theme.textPrimary, theme.border, new OnClickListener() {
+                    @Override public void onClick(View v) { showAutoRuleDialog(en.getKey()); }
+                }));
+                View delB = theme.iconButton(ctx, "delete", "X", 26, theme.errorBg, theme.errorText, 0, new OnClickListener() {
+                    @Override public void onClick(View v) {
+                        StudioStore.setAutoRule(ctx, en.getKey(), null);
+                        StudioUiTheme.showSnackbar(LayoutSettingsView.this, "Removed auto-rule: " + en.getKey());
+                        render();
+                    }
+                });
+                LayoutParams dlp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dlp.leftMargin = theme.dp(4);
+                row.addView(delB, dlp);
+                LayoutParams rlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = theme.dp(6);
+                body.addView(row, rlp);
+            }
+        }
+        return theme.collapsibleCard(
+            ctx,
+            "App & Input Auto-Rules",
+            mine.isEmpty() ? ("None for this layout (" + total + " total)") : (mine.size() + " rule(s) active • " + total + " total"),
+            !mine.isEmpty(),
+            body
+        );
+    }
+
+    private void showAutoRuleDialog(final String origKey) {
+        final Context ctx = getContext();
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(VERTICAL);
+        box.setPadding(theme.dp(14), theme.dp(8), theme.dp(14), theme.dp(8));
+        final EditText etKey = addLabeledEdit(box, "Rule Key (pkg:com.example.app or type:email)", nonEmpty(origKey, ""));
+
+        HorizontalScrollView hs = new HorizontalScrollView(ctx);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(ctx);
+        strip.setOrientation(HORIZONTAL);
+        strip.setPadding(0, theme.dp(4), 0, theme.dp(4));
+        String[] presets = {"type:email", "type:uri", "type:number", "type:phone", "type:password", "type:multiline", "pkg:"};
+        for (final String pr : presets) {
+            TextView pill = theme.pillButton(ctx, pr, pr.equals(origKey));
+            pill.setOnClickListener(new OnClickListener() {
+                @Override public void onClick(View v) { etKey.setText(pr); etKey.setSelection(pr.length()); }
+            });
+            LayoutParams lp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = theme.dp(5);
+            strip.addView(pill, lp);
+        }
+        hs.addView(strip);
+        box.addView(hs);
+
+        StudioUiTheme.SheetBuilder b = theme.dialog(ctx, origKey != null ? "Edit Auto-Rule" : "Add App / Input Auto-Rule")
+            .setView(box)
+            .setPositiveButton("Save", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    String newKey = etKey.getText() != null ? etKey.getText().toString().trim() : "";
+                    if (newKey.isEmpty() || "pkg:".equals(newKey)) return;
+                    if (origKey != null && !origKey.equals(newKey)) {
+                        StudioStore.setAutoRule(ctx, origKey, null);
+                    }
+                    StudioStore.setAutoRule(ctx, newKey, spec.studioId);
+                    StudioUiTheme.showSnackbar(LayoutSettingsView.this, "Saved auto-rule: " + newKey);
+                    render();
+                }
+            })
+            .setNegativeButton("Cancel", null);
+        if (origKey != null) {
+            b.setNeutralButton("Delete", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    StudioStore.setAutoRule(ctx, origKey, null);
+                    StudioUiTheme.showSnackbar(LayoutSettingsView.this, "Removed auto-rule: " + origKey);
+                    render();
+                }
+            });
+        }
+        b.show();
+    }
+
+    private EditText addSlugInput(LinearLayout parent, String title, String value, final Setter setter) {
+        Context ctx = getContext();
+        TextView tv = theme.label(ctx, title, 11.5f, true, theme.textSecondary);
+        tv.setPadding(0, theme.dp(6), 0, theme.dp(2));
+        parent.addView(tv);
+        final EditText et = theme.editText(ctx, "a-z, 0-9, _", value, true);
+        final LinearLayout warnRow = new LinearLayout(ctx);
+        warnRow.setOrientation(HORIZONTAL);
+        warnRow.setGravity(Gravity.CENTER_VERTICAL);
+        warnRow.setPadding(0, theme.dp(3), 0, 0);
+        final TextView warnTv = theme.label(ctx, "", 10.5f, false, theme.warnText);
+        warnTv.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        warnRow.addView(warnTv);
+        final TextView fixChip = theme.pillButton(ctx, "Sanitize", false);
+        fixChip.setTextSize(10f);
+        fixChip.setPadding(theme.dp(7), theme.dp(2), theme.dp(7), theme.dp(2));
+        warnRow.addView(fixChip);
+
+        final Runnable refreshWarn = new Runnable() {
+            @Override public void run() {
+                String cur = et.getText() != null ? et.getText().toString().trim() : "";
+                if (StudioTextUtils.isValidAsciiSlug(cur)) {
+                    warnRow.setVisibility(GONE);
+                } else {
+                    String clean = StudioTextUtils.sanitizeAsciiSlug(cur);
+                    warnTv.setText("ASCII only: [a-z0-9_] -> " + clean);
+                    warnRow.setVisibility(VISIBLE);
+                }
+            }
+        };
+
+        fixChip.setOnClickListener(new OnClickListener() {
+            @Override public void onClick(View v) {
+                String cur = et.getText() != null ? et.getText().toString() : "";
+                String clean = StudioTextUtils.sanitizeAsciiSlug(cur);
+                et.setText(clean);
+                et.setSelection(clean.length());
+                refreshWarn.run();
+            }
+        });
+        et.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                refreshWarn.run();
+                if (isBinding) return;
+                setter.set(s != null ? s.toString() : "");
+            }
+        });
+        et.setOnFocusChangeListener(new OnFocusChangeListener() {
+            @Override public void onFocusChange(View v, boolean hasFocus) {
+                if (!hasFocus && !isBinding) {
+                    String cur = et.getText() != null ? et.getText().toString().trim() : "";
+                    if (!StudioTextUtils.isValidAsciiSlug(cur)) {
+                        String clean = StudioTextUtils.sanitizeAsciiSlug(cur);
+                        et.setText(clean);
+                        refreshWarn.run();
+                    }
+                }
+            }
+        });
+        parent.addView(et);
+        parent.addView(warnRow);
+        refreshWarn.run();
+        return et;
     }
 
     private EditText addStrInput(LinearLayout parent, String title, String value, final Setter setter) {

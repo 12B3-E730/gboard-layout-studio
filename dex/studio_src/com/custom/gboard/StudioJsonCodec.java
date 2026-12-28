@@ -50,6 +50,8 @@ public final class StudioJsonCodec {
         spec.uppercasePopup = obj.optBoolean("uppercase_popup", true);
         boolean defaultGest = spec.keyboardClass == null || spec.keyboardClass.contains("PrimeKeyboard");
         spec.gestureTyping = obj.optBoolean("gesture_typing", defaultGest);
+        spec.suppressAutocorrect = obj.optBoolean("suppress_autocorrect", false);
+        spec.suppressSuggestions = obj.optBoolean("suppress_suggestions", false);
         if (obj.has("override_motion_handlers") && !obj.isNull("override_motion_handlers")) {
             spec.overrideMotionHandlers = obj.optBoolean("override_motion_handlers");
         }
@@ -91,6 +93,13 @@ public final class StudioJsonCodec {
             else if (fScale > 2.0d) spec.fontScale = 2.0f;
             else spec.fontScale = (float) fScale;
         }
+        double fBase = obj.optDouble("font_baseline_offset", 0.0d);
+        if (Double.isFinite(fBase)) {
+            if (fBase < -20.0d) spec.fontBaselineOffset = -20.0f;
+            else if (fBase > 20.0d) spec.fontBaselineOffset = 20.0f;
+            else spec.fontBaselineOffset = (float) fBase;
+        }
+        spec.groupTag = optNullableStr(obj, "group_tag");
         spec.updatedAtMs = obj.optLong("_updated_at_ms", System.currentTimeMillis());
 
         JSONArray rowsArr = obj.optJSONArray("rows");
@@ -341,6 +350,12 @@ public final class StudioJsonCodec {
         if (spec.gestureTyping != defaultGest) {
             root.put("gesture_typing", spec.gestureTyping);
         }
+        if (spec.suppressAutocorrect) {
+            root.put("suppress_autocorrect", true);
+        }
+        if (spec.suppressSuggestions) {
+            root.put("suppress_suggestions", true);
+        }
         if (spec.overrideMotionHandlers != null) {
             root.put("override_motion_handlers", spec.overrideMotionHandlers.booleanValue());
         }
@@ -371,6 +386,13 @@ public final class StudioJsonCodec {
         }
         if (Math.abs(spec.fontScale - 1.0f) > 0.005f) {
             root.put("font_scale", (double) Math.round(spec.fontScale * 100f) / 100d);
+        }
+        if (Float.isFinite(spec.fontBaselineOffset) && Math.abs(spec.fontBaselineOffset) > 0.01f) {
+            float clampedBase = Math.max(-20.0f, Math.min(20.0f, spec.fontBaselineOffset));
+            root.put("font_baseline_offset", (double) Math.round(clampedBase * 100f) / 100d);
+        }
+        if (spec.groupTag != null && !spec.groupTag.trim().isEmpty()) {
+            root.put("group_tag", spec.groupTag.trim());
         }
 
         root.put("rows", rowsToJsonArray(spec.rows));

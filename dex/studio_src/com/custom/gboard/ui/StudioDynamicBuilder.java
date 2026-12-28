@@ -61,7 +61,7 @@ public final class StudioDynamicBuilder {
     private static final Set<String> RULE_META_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
         "mode", "when_mode", "when_modes", "modes", "suffix", "suffixes", "after",
         "suffix_regex", "match", "context_ends_with", "after_text", "replace_prefix",
-        "priority", "auto_case", "keys", "set_keys", "set", "rules",
+        "priority", "auto_case", "keys", "set_keys", "set", "rules", "patterns",
         "reset_on_space", "reset_on_enter", "clear_mode_on_type"
     ));
 
@@ -2773,6 +2773,566 @@ public final class StudioDynamicBuilder {
             .setNegativeButton("Cancel", null)
             .create();
         dlgRef[0].show();
+    }
+
+    // --- 4.1 Class / Pattern Dynamic Rules Builders ---
+
+    public static JSONArray getPatterns(LayoutSpec spec) {
+        if (spec == null || spec.dynamicRules == null) return new JSONArray();
+        JSONArray arr = spec.dynamicRules.optJSONArray("patterns");
+        return arr != null ? arr : new JSONArray();
+    }
+
+    public static List<String> parsePatternItems(String raw) {
+        if (raw == null) return new ArrayList<>();
+        String t = raw.trim();
+        if (t.startsWith("[") && t.endsWith("]") && t.length() >= 2) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        return parseTriggerGroupText(t);
+    }
+
+    public static String describePattern(JSONObject p) {
+        if (p == null) return "(invalid pattern)";
+        String type = p.optString("type", "").trim().toLowerCase(Locale.ROOT);
+        String mode = readRuleMode(p);
+        String modePfx = mode.isEmpty() ? "" : ("@" + mode + " • ");
+        if ("append".equals(type)) {
+            List<String> trigs = jsonArrToList(p.optJSONArray("triggers"));
+            String append = p.optString("append", "");
+            String target = p.optString("target", "").trim();
+            boolean mc = p.optBoolean("match_case", p.optBoolean("auto_case", false));
+            StringBuilder sb = new StringBuilder();
+            sb.append(modePfx).append(formatSuffixPreview(trigs, 4)).append(" + ").append(append);
+            if (!target.isEmpty()) sb.append(" (on '").append(target).append("')");
+            if (mc) sb.append(" [Aa]");
+            return sb.toString();
+        }
+        if ("charmap".equals(type)) {
+            List<String> ins = jsonArrToList(p.optJSONArray("inputs"));
+            List<String> outs = jsonArrToList(p.optJSONArray("outputs"));
+            List<String> sfx = jsonArrToList(p.optJSONArray("suffixes"));
+            boolean ac = p.optBoolean("auto_case", false);
+            boolean rp = p.optBoolean("replace_prefix", false);
+            StringBuilder sb = new StringBuilder();
+            sb.append(modePfx);
+            if (!sfx.isEmpty()) sb.append("after ").append(formatSuffixPreview(sfx, 3)).append(" ");
+            sb.append(formatSuffixPreview(ins, 4)).append(" \u2192 ").append(formatSuffixPreview(outs, 4));
+            if (rp) sb.append(" [replace]");
+            if (ac) sb.append(" [Aa]");
+            return sb.toString();
+        }
+        return modePfx + nonEmpty(type, "pattern");
+    }
+
+    public static void deletePattern(LayoutSpec spec, int idx) {
+        if (spec == null || spec.dynamicRules == null) return;
+        JSONArray arr = spec.dynamicRules.optJSONArray("patterns");
+        if (arr == null || idx < 0 || idx >= arr.length()) return;
+        try {
+            JSONArray next = removeJsonArrayCopy(arr, idx);
+            if (next.length() == 0) spec.dynamicRules.remove("patterns");
+            else spec.dynamicRules.put("patterns", next);
+        } catch (Throwable ignored) {}
+    }
+
+    public static void duplicatePattern(LayoutSpec spec, int idx) {
+        if (spec == null || spec.dynamicRules == null) return;
+        JSONArray arr = spec.dynamicRules.optJSONArray("patterns");
+        if (arr == null || idx < 0 || idx >= arr.length()) return;
+        try {
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                next.put(arr.opt(i));
+                if (i == idx) {
+                    JSONObject cur = arr.optJSONObject(i);
+                    next.put(cur != null ? new JSONObject(cur.toString()) : new JSONObject());
+                }
+            }
+            spec.dynamicRules.put("patterns", next);
+        } catch (Throwable ignored) {}
+    }
+
+    public static List<JSONObject> expandPatternToRuleObjects(LayoutSpec spec, JSONObject p) {
+        List<JSONObject> out = new ArrayList<>();
+        if (p == null) return out;
+        String type = p.optString("type", "").trim().toLowerCase(Locale.ROOT);
+        String mode = readRuleMode(p);
+        try {
+            if ("append".equals(type)) {
+                List<String> trigs = jsonArrToList(p.optJSONArray("triggers"));
+                String append = p.optString("append", "");
+                String targetSpec = p.optString("target", "").trim();
+                boolean mc = p.optBoolean("match_case", p.optBoolean("auto_case", false));
+                if (trigs.isEmpty() || append.isEmpty()) return out;
+                for (String trig : trigs) {
+                    if (trig == null || trig.isEmpty()) continue;
+                    DynTarget dt = new DynTarget();
+                    if (targetSpec.isEmpty()) {
+                        int[] rc = findBoardKeyCoord(spec, trig);
+                        if (rc != null) {
+                            dt.row = rc[0];
+                            dt.col = rc[1];
+                        } else {
+                            dt.targetRef = trig;
+                        }
+                    } else {
+                        assignTargetToken(dt, targetSpec);
+                        if (!dt.hasCoord()) {
+                            int[] rc = findBoardKeyCoord(spec, dt.targetRef);
+                            if (rc != null) {
+                                dt.row = rc[0];
+                                dt.col = rc[1];
+                                dt.targetRef = "";
+                            }
+                        }
+                    }
+                    dt.press = append;
+                    dt.label = targetSpec.isEmpty() ? (trig + append) : append;
+                    if (mc) {
+                        String upApp = StudioTextUtils.smartUpper(append);
+                        dt.shiftPress = upApp;
+                        dt.shiftLabel = targetSpec.isEmpty() ? (StudioTextUtils.smartUpper(trig) + upApp) : upApp;
+                    }
+                    JSONObject ro = new JSONObject();
+                    if (!mode.isEmpty()) writeRuleMode(ro, mode);
+                    ro.put("suffix", trig);
+                    if (mc) ro.put("auto_case", true);
+                    writeRuleTargets(ro, Collections.singletonList(dt));
+                    out.add(ro);
+                }
+            } else if ("charmap".equals(type)) {
+                List<String> ins = jsonArrToList(p.optJSONArray("inputs"));
+                List<String> outs = jsonArrToList(p.optJSONArray("outputs"));
+                List<String> suffixes = jsonArrToList(p.optJSONArray("suffixes"));
+                boolean rp = p.optBoolean("replace_prefix", false);
+                boolean ac = p.optBoolean("auto_case", false);
+                int n = Math.min(ins.size(), outs.size());
+                if (n <= 0) return out;
+                List<DynTarget> targets = new ArrayList<>();
+                for (int i = 0; i < n; i++) {
+                    String inTok = ins.get(i);
+                    String outTok = outs.get(i);
+                    if (inTok == null || inTok.isEmpty()) continue;
+                    DynTarget dt = new DynTarget();
+                    int[] rc = findBoardKeyCoord(spec, inTok);
+                    if (rc != null) {
+                        dt.row = rc[0];
+                        dt.col = rc[1];
+                    } else {
+                        assignTargetToken(dt, inTok);
+                    }
+                    dt.press = outTok;
+                    dt.label = outTok;
+                    dt.replacePrefix = rp;
+                    if (ac) {
+                        String upOut = StudioTextUtils.smartUpper(outTok);
+                        dt.shiftPress = upOut;
+                        dt.shiftLabel = upOut;
+                    }
+                    targets.add(dt);
+                }
+                if (targets.isEmpty()) return out;
+                if (suffixes.isEmpty()) {
+                    JSONObject ro = new JSONObject();
+                    if (!mode.isEmpty()) writeRuleMode(ro, mode);
+                    if (ac) ro.put("auto_case", true);
+                    writeRuleTargets(ro, targets);
+                    out.add(ro);
+                } else {
+                    for (String sfx : suffixes) {
+                        if (sfx == null || sfx.isEmpty()) continue;
+                        JSONObject ro = new JSONObject();
+                        if (!mode.isEmpty()) writeRuleMode(ro, mode);
+                        ro.put("suffix", sfx);
+                        if (ac) ro.put("auto_case", true);
+                        writeRuleTargets(ro, targets);
+                        out.add(ro);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    public static void compilePatternToFlatRules(LayoutSpec spec, int idx) {
+        if (spec == null || spec.dynamicRules == null) return;
+        JSONArray patterns = spec.dynamicRules.optJSONArray("patterns");
+        if (patterns == null || idx < 0 || idx >= patterns.length()) return;
+        JSONObject p = patterns.optJSONObject(idx);
+        if (p == null) return;
+        try {
+            List<JSONObject> flat = expandPatternToRuleObjects(spec, p);
+            if (!flat.isEmpty()) {
+                JSONArray rules = spec.dynamicRules.optJSONArray("rules");
+                if (rules == null) {
+                    rules = new JSONArray();
+                    spec.dynamicRules.put("rules", rules);
+                }
+                for (JSONObject ro : flat) {
+                    rules.put(ro);
+                }
+            }
+            deletePattern(spec, idx);
+        } catch (Throwable ignored) {}
+    }
+
+    public static void openPatternRuleBuilderDialog(
+        final Context ctx, final StudioUiTheme theme, final LayoutSpec spec,
+        final String initialType, final int editIdx, final OnApplied onApplied
+    ) {
+        if (spec == null) return;
+        JSONArray existingArr = getPatterns(spec);
+        final JSONObject existing = (editIdx >= 0 && editIdx < existingArr.length())
+            ? existingArr.optJSONObject(editIdx) : null;
+        String startType = existing != null
+            ? existing.optString("type", "append").toLowerCase(Locale.ROOT)
+            : (initialType != null && !initialType.isEmpty() ? initialType.toLowerCase(Locale.ROOT) : "append");
+        if (!"append".equals(startType) && !"charmap".equals(startType)) startType = "append";
+        final String[] curType = new String[] {startType};
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+
+        final LinearLayout typeTrack = theme.segmentedTrack(ctx);
+        box.addView(typeTrack);
+
+        final LinearLayout formHost = new LinearLayout(ctx);
+        formHost.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams fhlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fhlp.topMargin = theme.dp(6);
+        box.addView(formHost, fhlp);
+
+        // Shared field state across tab switch
+        final String[] appendTriggers = {existing != null ? TextUtils.join(", ", jsonArrToList(existing.optJSONArray("triggers"))) : ""};
+        final String[] appendStr = {existing != null ? existing.optString("append", "") : ""};
+        final String[] appendTarget = {existing != null ? existing.optString("target", "") : ""};
+        final String[] appendMode = {existing != null ? readRuleMode(existing) : ""};
+        final boolean[] appendMatchCase = {existing != null && existing.optBoolean("match_case", existing.optBoolean("auto_case", false))};
+
+        final String[] mapInputs = {existing != null ? TextUtils.join(", ", jsonArrToList(existing.optJSONArray("inputs"))) : ""};
+        final String[] mapOutputs = {existing != null ? TextUtils.join(", ", jsonArrToList(existing.optJSONArray("outputs"))) : ""};
+        final String[] mapMode = {existing != null ? readRuleMode(existing) : ""};
+        final String[] mapSuffixes = {existing != null ? TextUtils.join(", ", jsonArrToList(existing.optJSONArray("suffixes"))) : ""};
+        final boolean[] mapReplacePrefix = {existing != null && existing.optBoolean("replace_prefix", false)};
+        final boolean[] mapAutoCase = {existing != null && existing.optBoolean("auto_case", false)};
+
+        final TextView previewTv = theme.label(ctx, "", 11.5f, false, theme.textSecondary);
+        previewTv.setBackground(theme.roundRect(theme.bgSurfaceAlt, 8f, theme.border, 0.7f));
+        previewTv.setPadding(theme.dp(9), theme.dp(7), theme.dp(9), theme.dp(7));
+        LinearLayout.LayoutParams pvlp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        pvlp.topMargin = theme.dp(8);
+
+        final Runnable updatePreview = new Runnable() {
+            @Override public void run() {
+                if ("append".equals(curType[0])) {
+                    List<String> trigs = parsePatternItems(appendTriggers[0]);
+                    String ap = appendStr[0] != null ? appendStr[0] : "";
+                    if (trigs.isEmpty() || ap.isEmpty()) {
+                        previewTv.setTextColor(theme.textSecondary);
+                        previewTv.setText("Enter trigger characters and an appended string to preview.");
+                        return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("Expands to ").append(trigs.size()).append(" rule(s)");
+                    if (appendMatchCase[0]) sb.append(" (with Aa uppercase variants)");
+                    sb.append(": ");
+                    int shown = Math.min(4, trigs.size());
+                    for (int i = 0; i < shown; i++) {
+                        if (i > 0) sb.append(", ");
+                        String tgt = appendTarget[0].trim().isEmpty() ? trigs.get(i) : appendTarget[0].trim();
+                        sb.append(trigs.get(i)).append("[").append(tgt).append("]\u2192").append(ap);
+                    }
+                    if (trigs.size() > shown) sb.append(" ...");
+                    previewTv.setTextColor(theme.okText);
+                    previewTv.setText(sb.toString());
+                } else {
+                    List<String> ins = parsePatternItems(mapInputs[0]);
+                    List<String> outs = parsePatternItems(mapOutputs[0]);
+                    if (ins.isEmpty() && outs.isEmpty()) {
+                        previewTv.setTextColor(theme.textSecondary);
+                        previewTv.setText("Enter parallel input and output character lists to preview.");
+                        return;
+                    }
+                    if (ins.size() != outs.size()) {
+                        previewTv.setTextColor(theme.errorText);
+                        previewTv.setText("Length mismatch: " + ins.size() + " input(s) vs " + outs.size() + " output(s). Lists must match.");
+                        return;
+                    }
+                    StringBuilder sb = new StringBuilder();
+                    sb.append(ins.size()).append(" mapping(s)");
+                    List<String> sfx = parsePatternItems(mapSuffixes[0]);
+                    if (!sfx.isEmpty()) sb.append(" \u00d7 ").append(sfx.size()).append(" suffix(es)");
+                    if (mapAutoCase[0]) sb.append(" [Aa]");
+                    sb.append(": ");
+                    int shown = Math.min(5, ins.size());
+                    for (int i = 0; i < shown; i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append(ins.get(i)).append("\u2192").append(outs.get(i));
+                    }
+                    if (ins.size() > shown) sb.append(" ...");
+                    previewTv.setTextColor(theme.okText);
+                    previewTv.setText(sb.toString());
+                }
+            }
+        };
+
+        final List<String> modes = collectModeNames(spec);
+        final Runnable[] renderForm = new Runnable[1];
+        renderForm[0] = new Runnable() {
+            @Override public void run() {
+                typeTrack.removeAllViews();
+                String[][] types = {{"append", "Append / Combining"}, {"charmap", "Character Map"}};
+                for (int i = 0; i < types.length; i++) {
+                    final String tp = types[i][0];
+                    TextView tab = theme.segmentedTab(ctx, null, types[i][1], curType[0].equals(tp), new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            curType[0] = tp;
+                            renderForm[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    if (i == 0) tlp.rightMargin = theme.dp(2);
+                    typeTrack.addView(tab, tlp);
+                }
+
+                formHost.removeAllViews();
+                if ("append".equals(curType[0])) {
+                    final EditText etTrigs = addEdit(formHost, theme, "Trigger Class (e.g. p, t, k, q or [p, t, k, q])", appendTriggers[0]);
+                    etTrigs.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            appendTriggers[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+
+                    final EditText etApp = addEdit(formHost, theme, "Appended String / Mark (e.g. \u02b0 or \u0301)", appendStr[0]);
+                    etApp.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            appendStr[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+
+                    LinearLayout tgtRow = new LinearLayout(ctx);
+                    tgtRow.setOrientation(LinearLayout.HORIZONTAL);
+                    tgtRow.setGravity(Gravity.BOTTOM);
+                    LinearLayout tgtCol = new LinearLayout(ctx);
+                    tgtCol.setOrientation(LinearLayout.VERTICAL);
+                    final EditText etTgt = addEdit(tgtCol, theme, "Target Key (blank = self-key, or h / id / row,col)", appendTarget[0]);
+                    etTgt.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            appendTarget[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+                    LinearLayout.LayoutParams tcw = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    tcw.rightMargin = theme.dp(6);
+                    tgtRow.addView(tgtCol, tcw);
+                    tgtRow.addView(theme.actionChip(ctx, "search", "Pick Key", false, new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            showPickBoardTargetDialog(ctx, theme, spec, new OnTargetSelected() {
+                                @Override public void onSelected(int r, int c, String ref) {
+                                    etTgt.setText(r >= 0 && c >= 0 ? (r + "," + c) : nonEmpty(ref, ""));
+                                }
+                            });
+                        }
+                    }));
+                    formHost.addView(tgtRow);
+
+                    final EditText etMode = addEdit(formHost, theme, "When Mode (optional)", appendMode[0]);
+                    etMode.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            appendMode[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+                    addQuickModeStrip(ctx, theme, formHost, modes, etMode);
+
+                    final CheckBox cbMc = new CheckBox(ctx);
+                    cbMc.setText("Match Case (include uppercase Shift variants)");
+                    cbMc.setTextColor(theme.textPrimary);
+                    cbMc.setChecked(appendMatchCase[0]);
+                    cbMc.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                        @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean chk) {
+                            appendMatchCase[0] = chk;
+                            updatePreview.run();
+                        }
+                    });
+                    formHost.addView(cbMc);
+                } else {
+                    final EditText etIns = addEdit(formHost, theme, "Input Characters (e.g. a, e, i, o, u)", mapInputs[0]);
+                    etIns.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            mapInputs[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+
+                    final EditText etOuts = addEdit(formHost, theme, "Output Characters (e.g. \u0101, \u0113, \u012b, \u014d, \u016b)", mapOutputs[0]);
+                    etOuts.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            mapOutputs[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+
+                    final EditText etMode = addEdit(formHost, theme, "When Mode (optional)", mapMode[0]);
+                    etMode.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            mapMode[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+                    addQuickModeStrip(ctx, theme, formHost, modes, etMode);
+
+                    final EditText etSfx = addEdit(formHost, theme, "Preceding Suffix(es) (optional, comma-separated)", mapSuffixes[0]);
+                    etSfx.addTextChangedListener(new TextWatcher() {
+                        @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                        @Override public void afterTextChanged(Editable s) {
+                            mapSuffixes[0] = s != null ? s.toString() : "";
+                            updatePreview.run();
+                        }
+                    });
+
+                    final CheckBox cbRp = new CheckBox(ctx);
+                    cbRp.setText("Replace Prefix (replace_prefix)");
+                    cbRp.setTextColor(theme.textPrimary);
+                    cbRp.setChecked(mapReplacePrefix[0]);
+                    cbRp.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                        @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean chk) {
+                            mapReplacePrefix[0] = chk;
+                            updatePreview.run();
+                        }
+                    });
+                    formHost.addView(cbRp);
+
+                    final CheckBox cbAc = new CheckBox(ctx);
+                    cbAc.setText("Auto-Case (generate uppercase Shift outputs)");
+                    cbAc.setTextColor(theme.textPrimary);
+                    cbAc.setChecked(mapAutoCase[0]);
+                    cbAc.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+                        @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean chk) {
+                            mapAutoCase[0] = chk;
+                            updatePreview.run();
+                        }
+                    });
+                    formHost.addView(cbAc);
+                }
+                updatePreview.run();
+            }
+        };
+
+        renderForm[0].run();
+        box.addView(previewTv, pvlp);
+
+        StudioUiTheme.SheetBuilder b = theme.dialog(ctx, editIdx >= 0 ? "Edit Pattern Rule" : "New Pattern Rule")
+            .setView(theme.wrapScroll(ctx, box))
+            .setPositiveButton("Save Pattern", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    try {
+                        JSONObject p = new JSONObject();
+                        if ("append".equals(curType[0])) {
+                            List<String> trigs = parsePatternItems(appendTriggers[0]);
+                            String ap = appendStr[0] != null ? appendStr[0] : "";
+                            if (trigs.isEmpty() || ap.isEmpty()) {
+                                theme.dialog(ctx, "Incomplete Pattern")
+                                    .setMessage("Please enter at least one trigger character and an appended string.")
+                                    .setPositiveButton("OK", null).show();
+                                return;
+                            }
+                            p.put("type", "append");
+                            p.put("triggers", new JSONArray(trigs));
+                            p.put("append", ap);
+                            String tgt = appendTarget[0].trim();
+                            if (!tgt.isEmpty()) p.put("target", tgt);
+                            String m = appendMode[0].trim();
+                            if (!m.isEmpty()) p.put("when_mode", m);
+                            if (appendMatchCase[0]) p.put("match_case", true);
+                        } else {
+                            List<String> ins = parsePatternItems(mapInputs[0]);
+                            List<String> outs = parsePatternItems(mapOutputs[0]);
+                            if (ins.isEmpty() || outs.isEmpty() || ins.size() != outs.size()) {
+                                theme.dialog(ctx, "Invalid Character Map")
+                                    .setMessage("Input and output lists must be non-empty and have matching lengths ("
+                                        + ins.size() + " vs " + outs.size() + ").")
+                                    .setPositiveButton("OK", null).show();
+                                return;
+                            }
+                            p.put("type", "charmap");
+                            p.put("inputs", new JSONArray(ins));
+                            p.put("outputs", new JSONArray(outs));
+                            String m = mapMode[0].trim();
+                            if (!m.isEmpty()) p.put("when_mode", m);
+                            List<String> sfx = parsePatternItems(mapSuffixes[0]);
+                            if (!sfx.isEmpty()) p.put("suffixes", new JSONArray(sfx));
+                            if (mapReplacePrefix[0]) p.put("replace_prefix", true);
+                            if (mapAutoCase[0]) p.put("auto_case", true);
+                        }
+                        JSONObject dr = ensureDynRulesObj(spec);
+                        JSONArray arr = dr.optJSONArray("patterns");
+                        if (arr == null) {
+                            arr = new JSONArray();
+                            dr.put("patterns", arr);
+                        }
+                        if (editIdx >= 0 && editIdx < arr.length()) arr.put(editIdx, p);
+                        else arr.put(p);
+                        if (onApplied != null) onApplied.onApplied("Save pattern rule");
+                    } catch (Throwable t) {
+                        theme.dialog(ctx, "Error").setMessage(t.getMessage()).setPositiveButton("OK", null).show();
+                    }
+                }
+            })
+            .setNegativeButton("Cancel", null);
+        if (editIdx >= 0) {
+            b.setNeutralButton("Delete", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface d, int w) {
+                    deletePattern(spec, editIdx);
+                    if (onApplied != null) onApplied.onApplied("Delete pattern rule");
+                }
+            });
+        }
+        b.show();
+    }
+
+    private static void addQuickModeStrip(
+        Context ctx, StudioUiTheme theme, LinearLayout host, List<String> modes, final EditText etMode
+    ) {
+        if (modes == null || modes.isEmpty()) return;
+        HorizontalScrollView hs = new HorizontalScrollView(ctx);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout strip = new LinearLayout(ctx);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setPadding(0, theme.dp(3), 0, theme.dp(2));
+        for (final String m : modes) {
+            TextView pill = theme.pillButton(ctx, m, false);
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { etMode.setText(m); }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = theme.dp(4);
+            strip.addView(pill, lp);
+        }
+        hs.addView(strip);
+        host.addView(hs);
     }
 
     private static EditText addEdit(LinearLayout parent, StudioUiTheme theme, String title, String val) {

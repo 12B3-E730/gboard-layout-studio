@@ -16,6 +16,7 @@ Documentation for **`glt.py`** — a single-file Python tool (standard library o
 | **[06. Architecture, XML Grammar & Internals](06-architecture-and-internals.md)** | Gboard metadata classes (`ImeDef`..`ActionDef`), XML grammar & Smali constraints, binary `resources.arsc`/AXML encoding, DEX patching, theming, and [dex/](../dex/). |
 | **[07. Examples, Recipes & Troubleshooting](07-examples-and-recipes.md)** | Index of all 15 sample layouts in [layouts/](../layouts/), ready-to-adapt JSON recipes, and common pitfalls/fixes. |
 | **[08. In-App Layout Studio (`--studio`)](08-in-app-layout-studio.md)** | On-device GUI keyboard creator/editor, stock APK cloner, live runtime engine (`dex/studio.dex`), unlimited layout switching (`Quick-Switch Bar` + auto-rules), and JSON/XML ZIP export. |
+| **[Architecture Map](ARCHITECTURE.md)** | End-to-end build and runtime pipeline (`glt.py` → `dex/build_studio.py` → `PatchImeHooks.java` → `GboardBridge.smali` → `dex/studio_src/`). |
 | **[Static Inspection Report](gboard_static_inspection_report.md)** | Baseline reverse-engineering report for `base_apks.apks` (Gboard `18.6.3`), split structure, XML parser, and native `.so` libraries. |
 
 ---
@@ -31,7 +32,7 @@ Documentation for **`glt.py`** — a single-file Python tool (standard library o
 - **[builds/](../builds/)** — Signed APK outputs (`gboard_uk_features_signed.apk`, `gboard_uk_dynamic_signed.apk`, `gboard_pentascript_erg_signed.apk`) and `.idsig` files.
 - **[patcher_workspace/](../patcher_workspace/)** — Working folder for `patch` (`gboard_patch.keystore` persisted across builds; also stores Apktool decode cache when `--apktool` is passed).
 - **[reference/](../reference/)** — Decompiled Gboard Java metadata/runtime classes (`java/`) and `layouts-list.txt`.
-- **[gboard_layout_tool.py](../gboard_layout_tool.py)** — Legacy Apktool-only script kept for reference.
+- **[archive/gboard_layout_tool.py](../archive/gboard_layout_tool.py)** — Legacy Apktool-only script kept for reference.
 
 ---
 

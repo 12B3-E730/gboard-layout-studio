@@ -15,6 +15,7 @@ import sys
 import copy
 import html
 import json
+import math
 import mmap
 import zlib
 import time
@@ -467,6 +468,54 @@ SELF_CONTAINED_ASSETS = {
 }
 
 
+_SLUG_TRANSLIT = {
+    "ə": "e",
+    "ß": "ss",
+    "ẞ": "ss",
+    "ø": "o",
+    "Ø": "o",
+    "ł": "l",
+    "Ł": "l",
+    "ð": "d",
+    "Ð": "d",
+    "þ": "th",
+    "Þ": "th",
+    "æ": "ae",
+    "Æ": "ae",
+    "œ": "oe",
+    "Œ": "oe",
+    "ŋ": "n",
+    "Ŋ": "n",
+    "ɬ": "l",
+    "χ": "x",
+    "ꝗ": "q",
+    "đ": "d",
+    "Đ": "d",
+    "ħ": "h",
+    "Ħ": "h",
+    "ı": "i",
+    "ʔ": "",
+    "ʕ": "",
+    "ɣ": "g",
+    "ʃ": "sh",
+    "ʒ": "zh",
+    "θ": "th",
+}
+
+
+def sanitize_ascii_slug(raw: Any) -> str:
+    """Transliterates and normalizes a string to a strict lowercase [a-z0-9_] slug."""
+    text = "" if raw is None else str(raw)
+    if not text:
+        return "layout"
+    translit = "".join(_SLUG_TRANSLIT.get(ch, ch) for ch in text)
+    decomposed = unicodedata.normalize("NFD", translit)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    slug = re.sub(r"[^a-z0-9_]+", "_", stripped.lower())
+    slug = re.sub(r"_+", "_", slug).strip("_")
+    return slug or "layout"
+
+
 def _is_standalone_diacritic_mark(ch: str) -> bool:
     """Returns True for standalone Unicode Combining Diacritical Marks rendered on a dotted circle."""
     if not ch or len(ch) != 1:
@@ -733,6 +782,8 @@ def _normalize_dynamic_override_entry(
         "view": view_name,
         "press": clean_press,
     }
+    if isinstance(raw_spec, dict) and raw_spec.get("replace_prefix"):
+        entry["replace_prefix"] = True
     if vis_lbl and (vis_lbl != clean_press or raw_label is not None):
         entry["label"] = vis_lbl
 
@@ -799,6 +850,8 @@ def _uppercase_dynamic_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
         up["shift_popups"] = _uppercase_popup_items(entry["shift_popups"]) or []
     if entry.get("shift_popup_labels"):
         up["shift_popup_labels"] = _uppercase_popup_items(entry["shift_popup_labels"]) or []
+    if entry.get("replace_prefix"):
+        up["replace_prefix"] = True
     return up
 
 
@@ -1052,6 +1105,157 @@ def _extract_dynamic_rules_and_targets(
                             )
                         else:
                             errors.append(f"dynamic_rules.after['{s_val}'] must map target -> override or be a keys list.")
+            if "patterns" in raw_dyn and raw_dyn["patterns"] is not None:
+                if not isinstance(raw_dyn["patterns"], list):
+                    errors.append("'dynamic_rules.patterns' must be a list.")
+                else:
+                    for p_idx, pat in enumerate(raw_dyn["patterns"]):
+                        p_ctx = f"dynamic_rules.patterns[{p_idx}]"
+                        if not isinstance(pat, dict):
+                            errors.append(f"{p_ctx} must be an object.")
+                            continue
+                        p_type = str(pat.get("type", "")).strip().lower()
+                        p_mode = pat.get("when_mode") if "when_mode" in pat else pat.get("mode", top_defaults.get("when_mode", ""))
+                        p_pri = pat.get("priority", top_defaults.get("priority"))
+                        if p_type == "append":
+                            triggers = pat.get("triggers")
+                            append_val = pat.get("append")
+                            target_override = pat.get("target")
+                            match_case = bool(pat.get("match_case", True))
+                            if not isinstance(triggers, list) or not triggers:
+                                errors.append(f"{p_ctx}.triggers must be a non-empty list.")
+                                continue
+                            if not isinstance(append_val, str) or append_val == "":
+                                errors.append(f"{p_ctx}.append must be a non-empty string.")
+                                continue
+                            if target_override is not None and not isinstance(target_override, str):
+                                errors.append(f"{p_ctx}.target must be a string.")
+                                continue
+                            target_str = (target_override or "").strip()
+                            for t_idx, raw_t in enumerate(triggers):
+                                if not isinstance(raw_t, str) or raw_t == "":
+                                    errors.append(f"{p_ctx}.triggers[{t_idx}] must be a non-empty string.")
+                                    continue
+                                tgt_ref = target_str if target_str else raw_t
+                                vname, coord, err = _resolve_dynamic_target_spec(
+                                    tgt_ref, rows, id_to_coord, char_to_coords
+                                )
+                                if err or not vname:
+                                    errors.append(f"{p_ctx}.triggers[{t_idx}] {err or 'invalid target'}.")
+                                    continue
+                                out_tok = raw_t + append_val
+                                entry, o_err = _normalize_dynamic_override_entry(
+                                    {
+                                        "press": out_tok,
+                                        "label": out_tok,
+                                        "replace_prefix": True,
+                                    },
+                                    vname,
+                                    top_defaults,
+                                )
+                                if o_err or entry is None:
+                                    errors.append(f"{p_ctx}.triggers[{t_idx}] {o_err}.")
+                                    continue
+                                _record_entry_coords(entry, coord)
+                                _add_expanded_rule(p_mode, raw_t, p_pri, False, [entry])
+                                if match_case:
+                                    up_t = _smart_upper_str(raw_t)
+                                    if up_t != raw_t:
+                                        up_out = up_t + _smart_upper_str(append_val)
+                                        up_entry, uo_err = _normalize_dynamic_override_entry(
+                                            {
+                                                "press": up_out,
+                                                "label": up_out,
+                                                "replace_prefix": True,
+                                            },
+                                            vname,
+                                            top_defaults,
+                                        )
+                                        if uo_err or up_entry is None:
+                                            errors.append(f"{p_ctx}.triggers[{t_idx}] {uo_err}.")
+                                            continue
+                                        _record_entry_coords(up_entry, coord)
+                                        _add_expanded_rule(p_mode, up_t, p_pri, False, [up_entry])
+                        elif p_type in ("charmap", "char_map"):
+                            from_list = pat.get("from")
+                            to_list = pat.get("to")
+                            if (
+                                not isinstance(from_list, list)
+                                or not isinstance(to_list, list)
+                                or not from_list
+                                or len(from_list) != len(to_list)
+                            ):
+                                errors.append(f"{p_ctx} requires non-empty equal-length 'from' and 'to' lists.")
+                                continue
+                            raw_suffix = pat.get("suffix", pat.get("context_ends_with", pat.get("after_text", "")))
+                            raw_suffixes = pat.get("suffixes")
+                            if raw_suffixes is not None and not isinstance(raw_suffixes, list):
+                                errors.append(f"{p_ctx}.suffixes must be a list.")
+                                continue
+                            replace_prefix = bool(pat.get("replace_prefix", False))
+                            auto_case = bool(pat.get("auto_case", True))
+                            mode_list = (
+                                [str(m) for m in p_mode]
+                                if isinstance(p_mode, (list, tuple))
+                                else [str(p_mode or "")]
+                            )
+                            suf_candidates: List[str] = []
+                            if raw_suffixes:
+                                if raw_suffix is not None and str(raw_suffix) != "":
+                                    suf_candidates.append(str(raw_suffix))
+                                suf_candidates.extend(str(s) for s in raw_suffixes)
+                            else:
+                                suf_candidates.append(str(raw_suffix or ""))
+                            pairs: List[Tuple[str, str]] = []
+                            seen_pairs: Set[Tuple[str, str]] = set()
+                            for m_str in mode_list:
+                                for s_str in suf_candidates:
+                                    pair = (m_str, s_str)
+                                    if pair not in seen_pairs:
+                                        seen_pairs.add(pair)
+                                        pairs.append(pair)
+                            resolved_items: List[Tuple[str, Optional[Tuple[int, int]], str]] = []
+                            pair_err = False
+                            for i_ch, (src_ch, dst_ch) in enumerate(zip(from_list, to_list)):
+                                if not isinstance(src_ch, str) or src_ch == "":
+                                    errors.append(f"{p_ctx}.from[{i_ch}] must be a non-empty string.")
+                                    pair_err = True
+                                    continue
+                                if not isinstance(dst_ch, str):
+                                    errors.append(f"{p_ctx}.to[{i_ch}] must be a string.")
+                                    pair_err = True
+                                    continue
+                                vname, coord, err = _resolve_dynamic_target_spec(
+                                    src_ch, rows, id_to_coord, char_to_coords
+                                )
+                                if err or not vname:
+                                    errors.append(f"{p_ctx}.from[{i_ch}] {err or 'invalid target'}.")
+                                    pair_err = True
+                                    continue
+                                resolved_items.append((vname, coord, dst_ch))
+                            if pair_err or not resolved_items:
+                                continue
+                            for m_str, s_str in pairs:
+                                norm_keys: List[Dict[str, Any]] = []
+                                for vname, coord, dst_ch in resolved_items:
+                                    ov: Dict[str, Any] = {
+                                        "press": dst_ch,
+                                        "label": dst_ch,
+                                    }
+                                    if replace_prefix:
+                                        ov["replace_prefix"] = True
+                                    if auto_case:
+                                        ov["shift_press"] = _smart_upper_str(dst_ch)
+                                        ov["shift_label"] = _smart_upper_str(dst_ch)
+                                    entry, o_err = _normalize_dynamic_override_entry(ov, vname, top_defaults)
+                                    if o_err or entry is None:
+                                        errors.append(f"{p_ctx} {o_err}.")
+                                        continue
+                                    _record_entry_coords(entry, coord)
+                                    norm_keys.append(entry)
+                                _add_expanded_rule(m_str, s_str, p_pri, auto_case, norm_keys)
+                        else:
+                            errors.append(f"{p_ctx} has unsupported pattern type {p_type!r} (expected 'append' or 'charmap').")
 
     # 2. Inline key 'dynamic' definitions on rows
     for r_idx, row in enumerate(rows):
@@ -1242,9 +1446,15 @@ class GboardLayoutCompiler:
         self.spec = layout_spec
         self.name = layout_spec.get("name", "custom_layout")
         self.language = layout_spec.get("language", "en")
-        self.variant = layout_spec.get("variant", self.name.lower().replace(" ", "_"))
+        self.variant = layout_spec.get("variant", sanitize_ascii_slug(self.name))
         self.source_variant = layout_spec.get("source_variant", None)
         self.display_name = layout_spec.get("display_name", self.name.replace("_", " ").title())
+        self.suppress_autocorrect = bool(layout_spec.get("suppress_autocorrect", False))
+        self.suppress_suggestions = bool(layout_spec.get("suppress_suggestions", False))
+        raw_offset = layout_spec.get("font_baseline_offset", 0.0)
+        self.font_baseline_offset = 0.0 if raw_offset is None else float(raw_offset)
+        raw_group_tag = layout_spec.get("group_tag")
+        self.group_tag = raw_group_tag.strip() if isinstance(raw_group_tag, str) and raw_group_tag.strip() else None
         self.ime_class = layout_spec.get("ime_class", None)
         self.keyboard_class = layout_spec.get("keyboard_class", "com.google.android.apps.inputmethod.latin.keyboard.LatinPrimeKeyboard")
         self.initial_states = layout_spec.get("initial_states", "LOCK_KEYBOARD")
@@ -8522,6 +8732,7 @@ def _patch_dex_code_items_inplace(
     dex_name: str,
     do_sig: bool = True,
     do_splits: bool = True,
+    dry_run: bool = False,
 ) -> Tuple[bytes, List[str], Dict[str, int]]:
     """Patches signature & PlayCore MissingSplits checks directly inside DEX bytecode."""
     stats = {"sig_methods": 0, "sig_classes": 0, "internal": 0, "splits": 0}
@@ -8730,6 +8941,8 @@ def _patch_dex_code_items_inplace(
     }
 
     def patch_code(coff: int, new_regs: int, new_ins: int, new_outs: int, words: List[int]) -> None:
+        if dry_run:
+            return
         orig_end = _code_align4_end(coff)
         total_words = (orig_end - (coff + 16)) // 2
         if len(words) > total_words:
@@ -8851,8 +9064,8 @@ def _patch_dex_code_items_inplace(
                         logs.append(f"  ✓ Skipped MissingSplits in {cname} ({dex_name})")
                         stats["splits"] += 1
 
-    if not logs:
-        return dex_bytes, [], stats
+    if not logs or dry_run:
+        return dex_bytes, logs, stats
     buf[12:32] = hashlib.sha1(buf[32:]).digest()
     struct.pack_into("<I", buf, 8, zlib.adler32(buf[12:]) & 0xFFFFFFFF)
     return bytes(buf), logs, stats
@@ -13723,6 +13936,107 @@ class GboardPatcher:
             return None
         return reloc_map, hooks_bytes, all_targets
 
+    def _check_apk_compatibility(apk_path: Path, tool_root: Path) -> int:
+        """Dry-runs signature-bypass scanning and PatchImeHooks --check without writing output."""
+        if not apk_path.is_file():
+            print(f"✗ Target APK/APKS not found: {apk_path}")
+            return 1
+
+        is_bundle = apk_path.suffix == ".apks" or (
+            not apk_path.name.endswith(".apk")
+            and zipfile.is_zipfile(apk_path)
+            and ApkResourceReader._looks_like_apks(str(apk_path))
+        )
+        dex_blobs: List[Tuple[str, bytes]] = []
+        if is_bundle:
+            with zipfile.ZipFile(apk_path, "r") as bundle:
+                if "base.apk" not in bundle.namelist():
+                    print("✗ base.apk not found inside .apks bundle.")
+                    return 1
+                base_bytes = bundle.read("base.apk")
+            with zipfile.ZipFile(io.BytesIO(base_bytes), "r") as zf:
+                dex_names = sorted(
+                    (fn for fn in zf.namelist() if re.fullmatch(r"classes\d*\.dex", fn)),
+                    key=lambda n: (1 if n == "classes.dex" else int(n[7:-4])),
+                )
+                for fn in dex_names:
+                    dex_blobs.append((fn, zf.read(fn)))
+        else:
+            with zipfile.ZipFile(apk_path, "r") as zf:
+                dex_names = sorted(
+                    (fn for fn in zf.namelist() if re.fullmatch(r"classes\d*\.dex", fn)),
+                    key=lambda n: (1 if n == "classes.dex" else int(n[7:-4])),
+                )
+                for fn in dex_names:
+                    dex_blobs.append((fn, zf.read(fn)))
+
+        if not dex_blobs:
+            print(f"✗ No classes*.dex entries found in {apk_path}")
+            return 1
+
+        print(f"[*] Compatibility dry-run: {apk_path.name} ({len(dex_blobs)} DEX file(s))")
+        total_stats = {"sig_methods": 0, "sig_classes": 0, "internal": 0, "splits": 0}
+        for fn, rb in dex_blobs:
+            _, _, stats = _patch_dex_code_items_inplace(rb, fn, do_sig=True, do_splits=True, dry_run=True)
+            total_stats["sig_methods"] += stats["sig_methods"]
+            total_stats["sig_classes"] += stats["sig_classes"]
+            total_stats["internal"] += stats["internal"]
+            total_stats["splits"] += stats["splits"]
+
+        ok = True
+        sig_status = "MATCHED" if total_stats["sig_methods"] > 0 else "MISSING"
+        if sig_status != "MATCHED":
+            ok = False
+        print(
+            f"HOOK_REPORT SignatureCheck_GoogleSignatureVerifier {sig_status} "
+            f"classes={total_stats['sig_classes']} methods={total_stats['sig_methods']}"
+        )
+        internal_status = "MATCHED" if total_stats["internal"] > 0 else "WARN"
+        print(
+            f"HOOK_REPORT SignatureCheck_Internal {internal_status} "
+            f"methods={total_stats['internal']}"
+        )
+        splits_status = "MATCHED" if total_stats["splits"] > 0 else "WARN"
+        print(
+            f"HOOK_REPORT MissingSplits {splits_status} "
+            f"methods={total_stats['splits']}"
+        )
+
+        dex_dir = tool_root / "dex"
+        patch_java = dex_dir / "PatchImeHooks.java"
+        patch_cls = dex_dir / "PatchImeHooks.class"
+        apktool_jar = GboardPatcher._find_apktool_jar()
+        if not patch_java.is_file():
+            print(f"HOOK_REPORT PatchImeHooks MISSING missing {patch_java}")
+            return 1
+        if apktool_jar is None:
+            print("HOOK_REPORT PatchImeHooks MISSING apktool.jar not found")
+            return 1
+        if (not patch_cls.is_file()) or (patch_java.stat().st_mtime > patch_cls.stat().st_mtime):
+            subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(patch_java)], check=True)
+
+        with tempfile.TemporaryDirectory(prefix="ime_hooks_check_") as tmp:
+            tp = Path(tmp)
+            in_paths: List[str] = []
+            for idx_d, (fn, rb) in enumerate(dex_blobs):
+                ip = tp / f"{idx_d}_{fn}"
+                ip.write_bytes(rb)
+                in_paths.append(str(ip))
+            res = subprocess.run(
+                ["java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}", "PatchImeHooks", "--check", *in_paths],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            if res.stdout:
+                print(res.stdout.rstrip())
+            if res.returncode != 0:
+                ok = False
+
+        print("✓ All required hooks matched." if ok else "✗ One or more required hooks failed compatibility check.")
+        return 0 if ok else 1
+
     @staticmethod
     def _ensure_studio_dex(tool_root: Path) -> Path:
         """Builds or refreshes dex/studio.dex from dex/studio_src + dex/studio_smali when stale."""
@@ -15076,6 +15390,23 @@ def validate_layout_spec(data: Dict[str, Any]) -> Tuple[List[str], List[str]]:
         summary.append(f"  Dynamic Rules: {len(dyn_cfg['rules'])} rule(s)")
     elif data.get("dynamic_rules") is not None and not dyn_errors:
         summary.append("  Dynamic Rules: 0 rule(s)")
+    for bfield in ("suppress_autocorrect", "suppress_suggestions"):
+        if bfield in data and data[bfield] is not None and not isinstance(data[bfield], bool):
+            errors.append(f"'{bfield}' must be a boolean.")
+    if "font_baseline_offset" in data and data["font_baseline_offset"] is not None:
+        raw_off = data["font_baseline_offset"]
+        if isinstance(raw_off, bool):
+            errors.append("'font_baseline_offset' must be a number in [-20, 20].")
+        else:
+            try:
+                off_val = float(raw_off)
+            except (TypeError, ValueError):
+                errors.append(f"'font_baseline_offset' must be a number in [-20, 20], got {raw_off!r}.")
+            else:
+                if not math.isfinite(off_val) or off_val < -20.0 or off_val > 20.0:
+                    errors.append(f"'font_baseline_offset' must be finite and in [-20, 20], got {raw_off!r}.")
+    if "group_tag" in data and data["group_tag"] is not None and not isinstance(data["group_tag"], str):
+        errors.append("'group_tag' must be a string.")
     return summary, errors
 
 
@@ -15253,6 +15584,7 @@ def main():
     patch_parser.add_argument("--work-dir", default="./patcher_workspace", help="Working folder for intermediate/cached files (default: ./patcher_workspace)")
     patch_parser.add_argument("--fresh", action="store_true", help="Start fresh and ignore cached files in the work folder")
     patch_parser.add_argument("--apktool", action="store_true", help="Use Apktool decode/rebuild instead of fast direct APK patching")
+    patch_parser.add_argument("--check", action="store_true", help="Dry-run hook compatibility report against target APK/.apks without writing output")
     patch_parser.add_argument("-o", "--output", default="gboard_patched_signed.apk", help="Output APK path")
 
     args = parser.parse_args()
@@ -15260,7 +15592,7 @@ def main():
     if args.command == "init":
         tmpl = get_builtin_template(args.template)
         tmpl["name"] = args.name
-        tmpl["variant"] = args.name.lower().replace(" ", "_")
+        tmpl["variant"] = sanitize_ascii_slug(args.name)
         tmpl["display_name"] = args.name.replace("_", " ").title()
         out_file = args.output or f"{tmpl['variant']}.json"
         with open(out_file, "w", encoding="utf-8") as f:
@@ -15412,6 +15744,9 @@ def main():
                     print(GboardLayoutCompiler(spec).render_ascii_preview())
 
     elif args.command == "patch":
+        if args.check:
+            rc = GboardPatcher._check_apk_compatibility(Path(args.apk).resolve(), Path(__file__).resolve().parent)
+            sys.exit(rc)
         src_count = len(args.layout_json) + len(args.layout_dir)
         if not args.studio and src_count == 0:
             patch_parser.error("Specify --layout-json, --layout-dir, and/or --studio.")
