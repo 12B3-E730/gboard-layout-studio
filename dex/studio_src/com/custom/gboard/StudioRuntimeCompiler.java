@@ -293,12 +293,9 @@ public final class StudioRuntimeCompiler {
             }
         }
 
-        int fallbackBodyId = (tokens != null && tokens.softkeyLabelViewId != 0)
-            ? tokens.softkeyLabelViewId
-            : 0x7f0b0213;
-        int defBodyId = (tokens != null && tokens.defaultBodyViewId != 0)
-            ? tokens.defaultBodyViewId
-            : (tplBodyView != null && tplBodyView.b != 0 ? tplBodyView.b : fallbackBodyId);
+        int defBodyId = (tplBodyView != null && tplBodyView.b != 0)
+            ? tplBodyView.b
+            : ((tokens != null && tokens.defaultBodyViewId != 0) ? tokens.defaultBodyViewId : 0x7f0b0213);
         int resolvedTargetId = targetBodyViewId != 0 ? targetBodyViewId : defBodyId;
 
         KeyMappingDef baseMapping = GboardBridge.finishKeyMapping(mappingBuilder);
@@ -657,7 +654,7 @@ public final class StudioRuntimeCompiler {
                 GboardBridge.addKeyMapping(mappingBuilder, viewId, onSk, shiftedStates);
             }
             if (tpl.shiftCaps != null && shiftCapsLockStates.length > 0) {
-                SoftKeyDef capsSk = mergeTemplateWithGestures(ctx, viewId, key, tpl.shiftCaps, tpl, true);
+                SoftKeyDef capsSk = mergeTemplateWithGestures(ctx, viewId, key, tpl.shiftCaps, tpl, false);
                 GboardBridge.addKeyMapping(mappingBuilder, viewId, capsSk, orMask(shiftCapsLockStates, baseStateMask));
             }
             return;

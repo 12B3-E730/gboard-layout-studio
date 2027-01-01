@@ -14541,7 +14541,7 @@ class GboardPatcher:
             f'            <icon location="{_escape_xml_text(func_icon_id)}" value="{_escape_xml_text(sh_off.get("icon") or "@drawable/gl_ic_shift")}"/>',
             '          </softkey>',
             f'          <softkey id="@id/gl_studio_tpl_sk_shift_on" layout="{_escape_xml_text(sh_on.get("layout") or func_icon_lay)}"{_alpha_attr(sh_on.get("alpha"))} multi_touch="true">',
-            '            <action type="PRESS" keycode="SHIFT_LEFT" action_on_down="true"/>',
+            '            <action type="PRESS" keycode="SHIFT_LEFT"/>',
             '            <action type="DOWN" keycode="SHIFT_DOWN"/>',
             '            <action type="UP" keycode="SHIFT_UP"/>',
             '            <action type="LONG_PRESS" keycode="CAPS_LOCK" action_on_down="true"/>',
@@ -14549,11 +14549,9 @@ class GboardPatcher:
             f'            <icon location="{_escape_xml_text(func_icon_id)}" value="{_escape_xml_text(sh_on.get("icon") or "@drawable/gl_ic_shift")}"/>',
             '          </softkey>',
             f'          <softkey id="@id/gl_studio_tpl_sk_shift_caps" layout="{_escape_xml_text(sh_caps.get("layout") or func_icon_lay)}"{_alpha_attr(sh_caps.get("alpha"))} multi_touch="true">',
-            '            <action type="PRESS" keycode="CAPS_LOCK"/>',
+            '            <action type="PRESS" keycode="SHIFT_LEFT"/>',
             '            <action type="DOWN" keycode="SHIFT_DOWN"/>',
             '            <action type="UP" keycode="SHIFT_UP"/>',
-            '            <action type="LONG_PRESS" keycode="CAPS_LOCK" action_on_down="true"/>',
-            '            <action type="DOUBLE_TAP" keycode="CAPS_LOCK" action_on_down="true"/>',
             f'            <icon location="{_escape_xml_text(func_icon_id)}" value="{_escape_xml_text(sh_caps.get("icon") or "@drawable/gl_ic_shift")}"/>',
             '          </softkey>',
             f'          <softkey id="@id/gl_studio_tpl_sk_globe" layout="{_escape_xml_text(func_icon_lay)}"{_alpha_attr(icon_alpha)} disable_lift_to_tap="true">',
@@ -14834,6 +14832,10 @@ class GboardPatcher:
         default_keytop_layout_rid = int(reader._parse_res_id_token(tokens.get("qwerty_label_layout") or "") or 0)
         if default_keytop_layout_rid > 0:
             runtime_tokens["default_keytop_layout_id"] = default_keytop_layout_rid
+
+        default_body_view_rid = int(tokens.get("default_body_view_id") or 0)
+        if default_body_view_rid > 0:
+            runtime_tokens["default_body_view_id"] = default_body_view_rid
 
         ja_alphabet_icon_rid = int(self._discover_ja_alphabet_icon_id_fast(reader) or 0)
         if ja_alphabet_icon_rid > 0:

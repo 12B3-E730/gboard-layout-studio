@@ -95,8 +95,11 @@ public final class StudioThemeTokens {
                 this.keyIds[i] = resolveRes(ctx, "id", "gl_studio_key_" + i);
             }
         }
+        int rtDefaultBodyId = runtime.optInt("default_body_view_id", 0);
         int jsonDefaultBodyId = json.optInt("default_body_view_id", 0);
-        this.defaultBodyViewId = jsonDefaultBodyId != 0 ? jsonDefaultBodyId : 0x7f0b0213;
+        this.defaultBodyViewId = rtDefaultBodyId != 0
+            ? rtDefaultBodyId
+            : (jsonDefaultBodyId != 0 ? jsonDefaultBodyId : 0x7f0b0213);
         this.viewAId = resolveRes(ctx, "id", json.optString("view_a_id", "@id/gl_studio_view_a"));
         this.viewBId = resolveRes(ctx, "id", json.optString("view_b_id", "@id/gl_studio_view_b"));
         this.bodyLayoutId = resolveRes(ctx, "layout", json.optString("body_layout", "@layout/gl_studio_body"));
