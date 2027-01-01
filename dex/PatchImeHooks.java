@@ -309,13 +309,86 @@ public final class PatchImeHooks {
         );
     }
 
-    private static String patchEntryManager(String smali, String clsType) {
+    private static final class SymbolMap {
+        final java.util.Map<String, String> classMap = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, String> fieldMap = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, String> methodMap = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, String> jpPrimeMethods = new java.util.LinkedHashMap<>();
+
+        static SymbolMap load(Path path) throws Exception {
+            SymbolMap map = new SymbolMap();
+            java.util.List<String> lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+            java.util.Set<String> jpCanonSet = new java.util.HashSet<>(java.util.Arrays.asList(JP_PRIME_REQUIRED_METHODS));
+            for (String line : lines) {
+                String raw = line.trim();
+                if (raw.isEmpty() || raw.startsWith("#")) continue;
+                String[] parts = line.split("\t", -1);
+                String kind = parts[0];
+                if ("C".equals(kind) && parts.length >= 3) {
+                    map.classMap.put(parts[1], parts[2]);
+                } else if ("F".equals(kind) && parts.length >= 5) {
+                    map.fieldMap.put(parts[1] + "->" + parts[2] + ":" + parts[3], parts[4]);
+                } else if ("M".equals(kind) && parts.length >= 5) {
+                    String owner = parts[1];
+                    String oldName = parts[2];
+                    String sig = parts[3];
+                    String newName = parts[4];
+                    map.methodMap.put(owner + "->" + oldName + sig, newName);
+                    if (JP_PRIME_TYPE.equals(owner) && jpCanonSet.contains(oldName)) {
+                        String prev = map.jpPrimeMethods.put(oldName, newName);
+                        if (prev != null && !prev.equals(newName)) {
+                            throw new IllegalStateException(
+                                "Conflicting JapanesePrimeKeyboard method mapping for " + oldName + ": " + prev + " vs " + newName
+                            );
+                        }
+                    }
+                }
+            }
+            return map;
+        }
+
+        java.util.List<String> resolveJapanesePrimeMethods() {
+            java.util.List<String> out = new java.util.ArrayList<>(JP_PRIME_REQUIRED_METHODS.length);
+            for (String canon : JP_PRIME_REQUIRED_METHODS) {
+                String resolved = jpPrimeMethods.get(canon);
+                out.add((resolved != null && !resolved.isEmpty()) ? resolved : canon);
+            }
+            return out;
+        }
+
+        String resolveEntryManagerInitField() {
+            String resolved = fieldMap.get("Laefh;->t:Z");
+            return (resolved != null && !resolved.isEmpty()) ? resolved : "t";
+        }
+
+        String resolveEntryManagerContextField() {
+            String resolved = fieldMap.get("Laefh;->j:Landroid/content/Context;");
+            return (resolved != null && !resolved.isEmpty()) ? resolved : null;
+        }
+    }
+
+    private static String patchEntryManager(String smali, String clsType, SymbolMap symbols) {
         // 1. Find Context instance field (e.g. ".field public final j:Landroid/content/Context;")
-        Matcher ctxFieldMatcher = Pattern.compile("\\.field\\s+(?:public|protected|private)?\\s*(?:final\\s+)?([a-zA-Z0-9_$]+):Landroid/content/Context;").matcher(smali);
-        if (!ctxFieldMatcher.find()) {
+        String expectedCtxField = symbols != null ? symbols.resolveEntryManagerContextField() : null;
+        Matcher ctxFieldMatcher = CTX_FIELD_PAT.matcher(smali);
+        java.util.List<String> ctxFields = new java.util.ArrayList<>();
+        while (ctxFieldMatcher.find()) {
+            ctxFields.add(ctxFieldMatcher.group(1));
+        }
+        if (ctxFields.isEmpty()) {
             throw new IllegalStateException("Missing Context field in " + clsType);
         }
-        String ctxField = ctxFieldMatcher.group(1);
+        String ctxField;
+        if (expectedCtxField != null) {
+            if (!ctxFields.contains(expectedCtxField)) {
+                throw new IllegalStateException(
+                    "Resolved Context field " + expectedCtxField + " not found in " + clsType + " (found: " + ctxFields + ")"
+                );
+            }
+            ctxField = expectedCtxField;
+        } else {
+            ctxField = ctxFields.get(0);
+        }
 
         // 2. Patch private CharSequence variant-label method accessing KeyboardGroupDef->e:I
         Pattern sigPat = Pattern.compile("^\\.method private (?:final )?\\S+\\(L[^;]+;Z\\)Ljava/lang/CharSequence;\\s");
@@ -344,6 +417,8 @@ public final class PatchImeHooks {
         );
 
         // 3. Hook initialization completion inside ONLY the method containing "Notify InputMethodEntryManager initialized"
+        String expectedInitField = symbols != null ? symbols.resolveEntryManagerInitField() : "t";
+        boolean hasExplicitInitField = symbols != null && symbols.fieldMap.containsKey("Laefh;->t:Z");
         smali = transformSingleMethod(
             smali,
             mBody -> mBody.contains("\"Notify InputMethodEntryManager initialized\""),
@@ -355,28 +430,35 @@ public final class PatchImeHooks {
                 Matcher pm = putPat.matcher(mBody);
                 int matchCount = 0;
                 int singleEnd = -1;
-                int tFieldCount = 0;
-                int tFieldEnd = -1;
+                int initFieldCount = 0;
+                int initFieldEnd = -1;
                 java.util.List<String> matchedFields = new java.util.ArrayList<>();
                 while (pm.find()) {
                     matchCount++;
                     singleEnd = pm.end(1);
                     String fname = pm.group(2);
                     matchedFields.add(fname);
-                    if ("t".equals(fname)) {
-                        tFieldCount++;
-                        tFieldEnd = pm.end(1);
+                    if (expectedInitField.equals(fname)) {
+                        initFieldCount++;
+                        initFieldEnd = pm.end(1);
                     }
                 }
                 int insertAt;
-                if (matchCount == 1) {
-                    insertAt = singleEnd;
-                } else if (matchCount == 0) {
+                if (matchCount == 0) {
                     throw new IllegalStateException("Missing initialized boolean put in " + clsType);
-                } else if (tFieldCount == 1) {
-                    insertAt = tFieldEnd;
+                } else if (matchCount == 1) {
+                    if (hasExplicitInitField && initFieldCount == 0) {
+                        throw new IllegalStateException(
+                            "Resolved initialized field " + expectedInitField + " disagrees with single iput-boolean in " + clsType + ": " + matchedFields
+                        );
+                    }
+                    insertAt = singleEnd;
+                } else if (initFieldCount == 1) {
+                    insertAt = initFieldEnd;
                 } else {
-                    throw new IllegalStateException("Ambiguous initialized boolean puts in " + clsType + ": " + matchedFields);
+                    throw new IllegalStateException(
+                        "Ambiguous initialized boolean puts in " + clsType + " (expected " + expectedInitField + "): " + matchedFields
+                    );
                 }
 
                 int origLocals = getLocalCount(mBody);
@@ -411,9 +493,19 @@ public final class PatchImeHooks {
         return smali;
     }
 
-    private static String unfinalJapanesePrimeMethods(String smali) {
-        String[] required = {"cF", "e", "eh", "f", "m"};
-        Pattern p = Pattern.compile("(?m)^\\.method (public|protected) final (cF|e|eh|f|m)\\(");
+    private static Pattern buildUnfinalMethodPattern(java.util.Collection<String> requiredMethodNames) {
+        StringBuilder alt = new StringBuilder();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>(requiredMethodNames);
+        for (String name : seen) {
+            if (alt.length() > 0) alt.append('|');
+            alt.append(Pattern.quote(name));
+        }
+        return Pattern.compile("(?m)^\\.method (public|protected) final (" + alt + ")\\(");
+    }
+
+    private static String unfinalJapanesePrimeMethods(String smali, java.util.Collection<String> requiredMethodNames) {
+        java.util.Set<String> required = new java.util.LinkedHashSet<>(requiredMethodNames);
+        Pattern p = buildUnfinalMethodPattern(required);
         Matcher m = p.matcher(smali);
         java.util.Set<String> unfinaled = new java.util.HashSet<>();
         StringBuffer sb = new StringBuffer(smali.length());
@@ -488,7 +580,7 @@ public final class PatchImeHooks {
         System.out.println("HOOK_REPORT " + name + " " + status + " " + detail);
     }
 
-    private static int runCheckMode(java.util.List<File> inDexes) throws Exception {
+    private static int runCheckMode(java.util.List<File> inDexes, SymbolMap symbols) throws Exception {
         java.util.List<ClassDef> imeCacheMatches = new java.util.ArrayList<>();
         java.util.List<Integer> imeCacheDexIdxs = new java.util.ArrayList<>();
         java.util.List<ClassDef> entryMgrMatches = new java.util.ArrayList<>();
@@ -526,7 +618,15 @@ public final class PatchImeHooks {
         ClassDef imeCacheDef = null;
         if (imeCacheMatches.size() == 1) {
             imeCacheDef = imeCacheMatches.get(0);
-            reportHook("ImeDefCache_class", "MATCHED", "dex=" + imeCacheDexIdxs.get(0) + " type=" + imeCacheDef.getType());
+            String expectedImeCache = symbols != null ? symbols.classMap.get("Laecp;") : null;
+            if (expectedImeCache != null && !expectedImeCache.equals(imeCacheDef.getType())) {
+                reportHook("ImeDefCache_class", "MISSING",
+                    "symbols.map Laecp;->" + expectedImeCache + " != structural " + imeCacheDef.getType());
+                ok = false;
+            } else {
+                String symNote = expectedImeCache != null ? " symbols=OK" : "";
+                reportHook("ImeDefCache_class", "MATCHED", "dex=" + imeCacheDexIdxs.get(0) + " type=" + imeCacheDef.getType() + symNote);
+            }
         } else if (imeCacheMatches.isEmpty()) {
             reportHook("ImeDefCache_class", "MISSING", "no class contains \"ImeDefCache.loadImeDefs\"");
             ok = false;
@@ -577,7 +677,15 @@ public final class PatchImeHooks {
         if (entryMgrMatches.size() == 1) {
             entryMgrDef = entryMgrMatches.get(0);
             entryMgrSmali = disassemble(entryMgrDef);
-            reportHook("InputMethodEntryManager_class", "MATCHED", "dex=" + entryMgrDexIdxs.get(0) + " type=" + entryMgrDef.getType());
+            String expectedEntryMgr = symbols != null ? symbols.classMap.get("Laefh;") : null;
+            if (expectedEntryMgr != null && !expectedEntryMgr.equals(entryMgrDef.getType())) {
+                reportHook("InputMethodEntryManager_class", "MISSING",
+                    "symbols.map Laefh;->" + expectedEntryMgr + " != structural " + entryMgrDef.getType());
+                ok = false;
+            } else {
+                String symNote = expectedEntryMgr != null ? " symbols=OK" : "";
+                reportHook("InputMethodEntryManager_class", "MATCHED", "dex=" + entryMgrDexIdxs.get(0) + " type=" + entryMgrDef.getType() + symNote);
+            }
         } else if (entryMgrMatches.isEmpty()) {
             reportHook("InputMethodEntryManager_class", "MISSING", "no class contains \"enableInputMethodEntries is called before initialized\"");
             ok = false;
@@ -591,14 +699,23 @@ public final class PatchImeHooks {
             reportHook("InputMethodEntryManager_context_field", "MISSING", "skipped (InputMethodEntryManager unavailable)");
             ok = false;
         } else {
+            String expectedCtxField = symbols != null ? symbols.resolveEntryManagerContextField() : null;
             Matcher ctxM = CTX_FIELD_PAT.matcher(entryMgrSmali);
             java.util.List<String> ctxFields = new java.util.ArrayList<>();
             while (ctxM.find()) ctxFields.add(ctxM.group(1));
-            if (ctxFields.size() == 1) {
-                reportHook("InputMethodEntryManager_context_field", "MATCHED", "field=" + ctxFields.get(0));
-            } else if (ctxFields.isEmpty()) {
+            if (ctxFields.isEmpty()) {
                 reportHook("InputMethodEntryManager_context_field", "MISSING", "no android/content/Context field");
                 ok = false;
+            } else if (expectedCtxField != null && !ctxFields.contains(expectedCtxField)) {
+                reportHook("InputMethodEntryManager_context_field", "MISSING",
+                    "symbols.map field=" + expectedCtxField + " not in " + ctxFields);
+                ok = false;
+            } else if (ctxFields.size() == 1) {
+                reportHook("InputMethodEntryManager_context_field", "MATCHED",
+                    "field=" + ctxFields.get(0) + (expectedCtxField != null ? " symbols=OK" : ""));
+            } else if (expectedCtxField != null) {
+                reportHook("InputMethodEntryManager_context_field", "MATCHED",
+                    "field=" + expectedCtxField + " symbols=OK all=" + ctxFields);
             } else {
                 reportHook("InputMethodEntryManager_context_field", "MATCHED", "first=" + ctxFields.get(0) + " all=" + ctxFields);
             }
@@ -649,40 +766,49 @@ public final class PatchImeHooks {
                     reportHook("InputMethodEntryManager_initialized", "MISSING", "expected non-static method");
                     ok = false;
                 } else {
+                    String expectedInitField = symbols != null ? symbols.resolveEntryManagerInitField() : "t";
+                    boolean hasExplicitInitField = symbols != null && symbols.fieldMap.containsKey("Laefh;->t:Z");
                     Pattern putPat = Pattern.compile("(iput-boolean\\s+[vp]\\d+,\\s+[vp]\\d+,\\s+" + Pattern.quote(clsType) + "->([a-zA-Z0-9_$]+):Z)");
                     Matcher pm = putPat.matcher(mBody);
                     int matchCount = 0;
                     int singleEnd = -1;
-                    int tFieldCount = 0;
-                    int tFieldEnd = -1;
+                    int initFieldCount = 0;
+                    int initFieldEnd = -1;
                     java.util.List<String> matchedFields = new java.util.ArrayList<>();
                     while (pm.find()) {
                         matchCount++;
                         singleEnd = pm.end(1);
                         String fname = pm.group(2);
                         matchedFields.add(fname);
-                        if ("t".equals(fname)) {
-                            tFieldCount++;
-                            tFieldEnd = pm.end(1);
+                        if (expectedInitField.equals(fname)) {
+                            initFieldCount++;
+                            initFieldEnd = pm.end(1);
                         }
                     }
                     int insertAt = -1;
-                    if (matchCount == 1) {
-                        insertAt = singleEnd;
-                    } else if (matchCount == 0) {
+                    if (matchCount == 0) {
                         reportHook("InputMethodEntryManager_initialized", "MISSING", "missing iput-boolean");
                         ok = false;
-                    } else if (tFieldCount == 1) {
-                        insertAt = tFieldEnd;
+                    } else if (matchCount == 1) {
+                        if (hasExplicitInitField && initFieldCount == 0) {
+                            reportHook("InputMethodEntryManager_initialized", "MISSING",
+                                "symbols.map field=" + expectedInitField + " != found=" + matchedFields);
+                            ok = false;
+                        } else {
+                            insertAt = singleEnd;
+                        }
+                    } else if (initFieldCount == 1) {
+                        insertAt = initFieldEnd;
                     } else {
-                        reportHook("InputMethodEntryManager_initialized", "AMBIGUOUS", "iput-boolean fields=" + matchedFields);
+                        reportHook("InputMethodEntryManager_initialized", "AMBIGUOUS",
+                            "iput-boolean fields=" + matchedFields + " expected=" + expectedInitField);
                         ok = false;
                     }
                     if (insertAt >= 0) {
                         int origLocals = getLocalCount(mBody);
                         if (origLocals + 2 <= 16) {
                             reportHook("InputMethodEntryManager_initialized", "MATCHED",
-                                "fields=" + matchedFields + " locals=" + origLocals + " scratch=bump2");
+                                "fields=" + matchedFields + " expected=" + expectedInitField + " locals=" + origLocals + " scratch=bump2");
                         } else {
                             int[] dead = findTwoDeadLowRegsAfter(mBody, insertAt, origLocals);
                             if (dead == null) {
@@ -691,7 +817,7 @@ public final class PatchImeHooks {
                                 ok = false;
                             } else {
                                 reportHook("InputMethodEntryManager_initialized", "MATCHED",
-                                    "fields=" + matchedFields + " locals=" + origLocals + " scratch=v" + dead[0] + ",v" + dead[1]);
+                                    "fields=" + matchedFields + " expected=" + expectedInitField + " locals=" + origLocals + " scratch=v" + dead[0] + ",v" + dead[1]);
                             }
                         }
                     }
@@ -708,18 +834,22 @@ public final class PatchImeHooks {
         } else {
             ClassDef jpDef = jpPrimeMatches.get(0);
             String jpSmali = disassemble(jpDef);
-            Pattern p = Pattern.compile("(?m)^\\.method (public|protected) final (cF|e|eh|f|m)\\(");
+            java.util.List<String> reqMethods = symbols != null
+                ? symbols.resolveJapanesePrimeMethods()
+                : java.util.Arrays.asList(JP_PRIME_REQUIRED_METHODS);
+            Pattern p = buildUnfinalMethodPattern(reqMethods);
             Matcher m = p.matcher(jpSmali);
             java.util.Set<String> found = new java.util.HashSet<>();
             while (m.find()) found.add(m.group(2));
             java.util.List<String> missing = new java.util.ArrayList<>();
-            for (String req : JP_PRIME_REQUIRED_METHODS) {
+            for (String req : reqMethods) {
                 if (!found.contains(req)) missing.add(req);
             }
             if (missing.isEmpty()) {
-                reportHook("JapanesePrimeKeyboard", "MATCHED", "dex=" + jpPrimeDexIdxs.get(0) + " finalMethods=" + found.size() + "/5");
+                reportHook("JapanesePrimeKeyboard", "MATCHED",
+                    "dex=" + jpPrimeDexIdxs.get(0) + " finalMethods=" + found.size() + "/" + reqMethods.size() + " methods=" + reqMethods);
             } else {
-                reportHook("JapanesePrimeKeyboard", "MISSING", "missingOrNotFinal=" + missing);
+                reportHook("JapanesePrimeKeyboard", "MISSING", "missingOrNotFinal=" + missing + " expected=" + reqMethods);
                 ok = false;
             }
         }
@@ -727,33 +857,62 @@ public final class PatchImeHooks {
         return ok ? 0 : 1;
     }
 
+    private static void printUsage() {
+        System.err.println("Usage: PatchImeHooks [--symbols <symbols.map>] <out_hooks_dex> <in_dex_1> [<in_dex_2> ...]");
+        System.err.println("   or: PatchImeHooks <classes_dex> <out_hooks_dex>");
+        System.err.println("   or: PatchImeHooks --check [--symbols <symbols.map>] <in_dex_1> [<in_dex_2> ...]");
+    }
+
     public static void main(String[] args) throws Exception {
-        if (args.length >= 1 && "--check".equals(args[0])) {
-            if (args.length < 2) {
-                System.err.println("Usage: PatchImeHooks --check <in_dex_1> [<in_dex_2> ...]");
+        boolean checkMode = false;
+        String symbolsPath = null;
+        java.util.List<String> positional = new java.util.ArrayList<>();
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            if ("--check".equals(a)) {
+                checkMode = true;
+            } else if ("--symbols".equals(a)) {
+                if (i + 1 >= args.length) {
+                    printUsage();
+                    System.exit(2);
+                }
+                symbolsPath = args[++i];
+            } else if (a.startsWith("--symbols=")) {
+                symbolsPath = a.substring("--symbols=".length());
+            } else {
+                positional.add(a);
+            }
+        }
+
+        SymbolMap symbols = null;
+        if (symbolsPath != null && !symbolsPath.isEmpty()) {
+            symbols = SymbolMap.load(Path.of(symbolsPath));
+        }
+
+        if (checkMode) {
+            if (positional.isEmpty()) {
+                printUsage();
                 System.exit(2);
             }
             java.util.List<File> checkDexes = new java.util.ArrayList<>();
-            for (int i = 1; i < args.length; i++) {
-                checkDexes.add(new File(args[i]));
+            for (String p : positional) {
+                checkDexes.add(new File(p));
             }
-            System.exit(runCheckMode(checkDexes));
+            System.exit(runCheckMode(checkDexes, symbols));
         }
-        if (args.length < 2) {
-            System.err.println("Usage: PatchImeHooks <out_hooks_dex> <in_dex_1> [<in_dex_2> ...]");
-            System.err.println("   or: PatchImeHooks <classes_dex> <out_hooks_dex>");
-            System.err.println("   or: PatchImeHooks --check <in_dex_1> [<in_dex_2> ...]");
+        if (positional.size() < 2) {
+            printUsage();
             System.exit(2);
         }
         File outDex;
         java.util.List<File> inDexes = new java.util.ArrayList<>();
-        if (args.length == 2) {
-            inDexes.add(new File(args[0]));
-            outDex = new File(args[1]);
+        if (symbols == null && positional.size() == 2) {
+            inDexes.add(new File(positional.get(0)));
+            outDex = new File(positional.get(1));
         } else {
-            outDex = new File(args[0]);
-            for (int i = 1; i < args.length; i++) {
-                inDexes.add(new File(args[i]));
+            outDex = new File(positional.get(0));
+            for (int i = 1; i < positional.size(); i++) {
+                inDexes.add(new File(positional.get(i)));
             }
         }
 
@@ -798,10 +957,24 @@ public final class PatchImeHooks {
         if (targetOpcodes == null) {
             targetOpcodes = new Opcodes(28, -1);
         }
+        if (symbols != null) {
+            String expectedImeCache = symbols.classMap.get("Laecp;");
+            if (expectedImeCache != null && !expectedImeCache.equals(imeCacheDef.getType())) {
+                throw new IllegalStateException(
+                    "symbols.map Laecp;->" + expectedImeCache + " disagrees with structural match " + imeCacheDef.getType()
+                );
+            }
+            String expectedEntryMgr = symbols.classMap.get("Laefh;");
+            if (expectedEntryMgr != null && !expectedEntryMgr.equals(entryMgrDef.getType())) {
+                throw new IllegalStateException(
+                    "symbols.map Laefh;->" + expectedEntryMgr + " disagrees with structural match " + entryMgrDef.getType()
+                );
+            }
+        }
         int targetApi = targetOpcodes.api > 0 ? targetOpcodes.api : 28;
 
         String imeCacheSmali = patchImeDefCache(disassemble(imeCacheDef), imeCacheDef.getType());
-        String entryMgrSmali = patchEntryManager(disassemble(entryMgrDef), entryMgrDef.getType());
+        String entryMgrSmali = patchEntryManager(disassemble(entryMgrDef), entryMgrDef.getType(), symbols);
 
         Path tmpDir = Files.createTempDirectory("ime_hooks_");
         try {
@@ -818,7 +991,10 @@ public final class PatchImeHooks {
                 throw new IllegalStateException("Failed assembling " + entryMgrDef.getType());
             }
             if (jpPrimeDef != null) {
-                String jpSmali = unfinalJapanesePrimeMethods(disassemble(jpPrimeDef));
+                java.util.List<String> jpReqMethods = symbols != null
+                    ? symbols.resolveJapanesePrimeMethods()
+                    : java.util.Arrays.asList(JP_PRIME_REQUIRED_METHODS);
+                String jpSmali = unfinalJapanesePrimeMethods(disassemble(jpPrimeDef), jpReqMethods);
                 File f3 = tmpDir.resolve("JapanesePrimeKeyboard.smali").toFile();
                 Files.write(f3.toPath(), jpSmali.getBytes(StandardCharsets.UTF_8));
                 if (!SmaliMod.assembleSmaliFile(f3, builder, targetApi)) {

@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,6 +18,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -335,17 +337,15 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackgroundColor(theme.bgSurface);
-        int bp = theme.dp(10);
-        topBar.setPadding(bp, theme.dp(8), bp, theme.dp(8));
+        topBar.setBackgroundColor(theme.bgPage);
+        topBar.setPadding(theme.dp(12), theme.dp(10), theme.dp(12), theme.dp(10));
         rootLayout.addView(topBar, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        rootLayout.addView(theme.divider(this));
 
         editorSubTabs = new LinearLayout(this);
         editorSubTabs.setOrientation(LinearLayout.HORIZONTAL);
         editorSubTabs.setBackgroundColor(theme.bgSurface);
-        editorSubTabs.setPadding(bp, theme.dp(4), bp, theme.dp(6));
+        editorSubTabs.setPadding(theme.dp(12), theme.dp(2), theme.dp(12), theme.dp(10));
         editorSubTabs.setVisibility(View.GONE);
         rootLayout.addView(editorSubTabs, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -358,43 +358,49 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         buildHomeView();
         buildEditorViews();
         showHome();
+        applySystemBarsColor();
     }
 
     private void buildSandboxPanel() {
-        sandboxPanel = theme.card(this, 10);
+        sandboxPanel = theme.card(this, 14);
         sandboxPanel.setVisibility(View.GONE);
-        sandboxPanel.setBackground(theme.roundRect(theme.bgSurface, 16f, theme.accent, 1f));
+        sandboxPanel.setBackground(theme.roundRect(theme.bgSurface, 24f, StudioUiTheme.withAlpha(theme.accent, 0x44), 0.75f));
         sandboxPanel.setElevation(theme.dp(6));
 
         LinearLayout hdr = new LinearLayout(this);
         hdr.setOrientation(LinearLayout.HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
 
-        View kbBadge = theme.iconButton(this, "keyboard", "KB", 26, theme.accentTonalBg, theme.accentTonalText, 0, null);
-        LinearLayout.LayoutParams kblp = new LinearLayout.LayoutParams(theme.dp(26), theme.dp(26));
-        kblp.rightMargin = theme.dp(6);
+        View kbBadge = theme.iconButton(this, "keyboard", "KB", 30, theme.accentTonalBg, theme.accentTonalText, 0, null);
+        LinearLayout.LayoutParams kblp = new LinearLayout.LayoutParams(theme.dp(30), theme.dp(30));
+        kblp.rightMargin = theme.dp(8);
         hdr.addView(kbBadge, kblp);
 
-        TextView title = theme.label(this, "Live Test Sandbox", 13f, true, theme.textPrimary);
+        TextView title = new TextView(this);
+        title.setText("Live Test Sandbox");
+        title.setTextColor(theme.textPrimary);
+        StudioUiTheme.applyTitle(title, 14f);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hdr.addView(title);
 
         TextView imeBtn = theme.actionChip(this, "globe", "IME", false, new View.OnClickListener() {
             @Override public void onClick(View v) { openImePicker(); }
         });
-        imeBtn.setPadding(theme.dp(8), theme.dp(4), theme.dp(9), theme.dp(4));
+        applyTonalPillChip(imeBtn, "globe");
+        imeBtn.setPadding(theme.dp(11), theme.dp(6), theme.dp(12), theme.dp(6));
+        imeBtn.setMinimumHeight(theme.dp(34));
         hdr.addView(imeBtn);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.leftMargin = theme.dp(4);
-        hdr.addView(theme.iconButton(this, "delete", "Clr", 28, theme.bgSurfaceAlt, theme.textSecondary, theme.border, new View.OnClickListener() {
+        hdr.addView(theme.iconButton(this, "delete", "Clr", 30, theme.bgSurfaceAlt, theme.textSecondary, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { sandboxEdit.setText(""); }
         }), lp);
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         closeLp.leftMargin = theme.dp(2);
-        hdr.addView(theme.iconButton(this, "close", "X", 28, theme.bgSurfaceAlt, theme.textSecondary, theme.border, new View.OnClickListener() {
+        hdr.addView(theme.iconButton(this, "close", "X", 30, theme.bgSurfaceAlt, theme.textSecondary, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleSandbox(false); }
         }), closeLp);
         sandboxPanel.addView(hdr);
@@ -404,22 +410,37 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         sandboxEdit.setMaxLines(3);
         LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        elp.topMargin = theme.dp(6);
+        elp.topMargin = theme.dp(8);
         sandboxPanel.addView(sandboxEdit, elp);
 
         sandboxTelemetry = theme.label(this, "Event monitor ready (type with Gboard Studio active).", 11f, false, theme.textSecondary);
         sandboxTelemetry.setTypeface(Typeface.MONOSPACE);
-        sandboxTelemetry.setBackground(theme.roundRect(theme.bgSurfaceAlt, 8f, 0, 0f));
-        sandboxTelemetry.setPadding(theme.dp(8), theme.dp(5), theme.dp(8), theme.dp(5));
+        sandboxTelemetry.setBackground(theme.roundRect(theme.bgSurfaceAlt, 14f, 0, 0f));
+        sandboxTelemetry.setPadding(theme.dp(12), theme.dp(7), theme.dp(12), theme.dp(7));
         LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tLp.topMargin = theme.dp(5);
+        tLp.topMargin = theme.dp(7);
         sandboxPanel.addView(sandboxTelemetry, tLp);
 
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sblp.setMargins(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(6));
+        sblp.setMargins(theme.dp(12), theme.dp(4), theme.dp(12), theme.dp(10));
         rootLayout.addView(sandboxPanel, sblp);
+    }
+
+    private void applyTonalPillChip(TextView tv, String iconKey) {
+        if (tv == null) return;
+        tv.setBackground(theme.pillSurface(theme.accentTonalBg, theme.bgKeySelected, 0, 0f));
+        tv.setTextColor(theme.accentTonalText);
+        if (iconKey != null && !iconKey.isEmpty()) {
+            Drawable d = theme.nativeIcon(this, iconKey, theme.accentTonalText);
+            if (d != null) {
+                int s = theme.dp(15);
+                d.setBounds(0, 0, s, s);
+                tv.setCompoundDrawablesRelative(d, null, null, null);
+                tv.setCompoundDrawablePadding(theme.dp(5));
+            }
+        }
     }
 
     private void buildHomeView() {
@@ -771,37 +792,74 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         }
     }
 
+    private void applySystemBarsColor() {
+        if (theme == null || getWindow() == null) return;
+        try {
+            int statusColor = (guideVisible || editingSpec != null) ? theme.bgSurface : theme.bgPage;
+            int navColor = theme.bgPage;
+            Window w = getWindow();
+            w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(statusColor);
+            w.setNavigationBarColor(navColor);
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowInsetsController ic = w.getInsetsController();
+                if (ic != null) {
+                    int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    ic.setSystemBarsAppearance(theme.dark ? 0 : mask, mask);
+                }
+            } else {
+                View decor = w.getDecorView();
+                if (decor != null) {
+                    int flags = decor.getSystemUiVisibility();
+                    int lightMask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    flags = theme.dark ? (flags & ~lightMask) : (flags | lightMask);
+                    decor.setSystemUiVisibility(flags);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private void renderTopBar() {
+        applySystemBarsColor();
         topBar.removeAllViews();
         if (guideVisible) {
-            View backBtn = theme.iconButton(this, "arrow_left", "<", 32, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new View.OnClickListener() {
+            topBar.setBackgroundColor(theme.bgSurface);
+            View backBtn = theme.iconButton(this, "arrow_left", "<", 34, theme.bgSurfaceAlt, theme.textPrimary, 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { closeGuide(); }
             });
             topBar.addView(backBtn);
-            TextView title = theme.label(this, "Tutorial & Reference", 17f, true, theme.textPrimary);
+            TextView title = new TextView(this);
+            title.setText("Tutorial & Reference");
+            title.setTextColor(theme.textPrimary);
+            StudioUiTheme.applyHeadline(title, 18f);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             tlp.leftMargin = theme.dp(10);
             topBar.addView(title, tlp);
             return;
         }
         if (editingSpec == null) {
-            View logo = theme.iconButton(this, "keyboard", "GS", 34, theme.accentTonalBg, theme.accentTonalText, 0, null);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(theme.dp(34), theme.dp(34));
-            llp.rightMargin = theme.dp(9);
+            topBar.setBackgroundColor(theme.bgPage);
+            View logo = theme.iconButton(this, "keyboard", "GS", 38, theme.accentTonalBg, theme.accentTonalText, 0, null);
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(theme.dp(38), theme.dp(38));
+            llp.rightMargin = theme.dp(10);
             topBar.addView(logo, llp);
 
-            TextView title = theme.label(this, "Gboard Studio", 18.5f, true, theme.textPrimary);
+            TextView title = new TextView(this);
+            title.setText("Gboard Studio");
+            title.setTextColor(theme.textPrimary);
+            StudioUiTheme.applyHeadline(title, 20f);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
             title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             topBar.addView(title);
 
-            View guideBtn = theme.iconButton(this, "info", "?", 32, theme.bgSurfaceAlt, theme.textSecondary, theme.border, new View.OnClickListener() {
+            View guideBtn = theme.iconButton(this, "info", "?", 34, theme.bgSurfaceAlt, theme.textSecondary, 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { showGuide(0); }
             });
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(theme.dp(32), theme.dp(32));
-            glp.rightMargin = theme.dp(4);
-            topBar.addView(guideBtn, glp);
+            topBar.addView(guideBtn);
 
-            View imeBtn = theme.iconButton(this, "globe", "IME", 32, theme.bgSurfaceAlt, theme.textSecondary, theme.border, new View.OnClickListener() {
+            View imeBtn = theme.iconButton(this, "globe", "IME", 34, theme.bgSurfaceAlt, theme.textSecondary, 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { openImePicker(); }
             });
             topBar.addView(imeBtn);
@@ -809,20 +867,24 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             TextView sbBtn = theme.actionChip(this, "keyboard", sandboxVisible ? "Hide Test" : "Test", sandboxVisible, new View.OnClickListener() {
                 @Override public void onClick(View v) { toggleSandbox(!sandboxVisible); }
             });
-            sbBtn.setPadding(theme.dp(11), theme.dp(7), theme.dp(11), theme.dp(7));
+            if (!sandboxVisible) {
+                applyTonalPillChip(sbBtn, "keyboard");
+            }
+            sbBtn.setPadding(theme.dp(12), theme.dp(7), theme.dp(13), theme.dp(7));
             LinearLayout.LayoutParams tblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tblp.leftMargin = theme.dp(4);
             tblp.rightMargin = theme.dp(2);
             topBar.addView(sbBtn, tblp);
 
-            final View homeMore = theme.iconButton(this, "more", "...", 32, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new View.OnClickListener() {
+            final View homeMore = theme.iconButton(this, "more", "...", 34, theme.bgSurfaceAlt, theme.textPrimary, 0, new View.OnClickListener() {
                 @Override public void onClick(View v) { showHomeMenu(v); }
             });
             topBar.addView(homeMore);
             return;
         }
 
-        View backBtn = theme.iconButton(this, "arrow_left", "<", 32, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new View.OnClickListener() {
+        topBar.setBackgroundColor(theme.bgSurface);
+        View backBtn = theme.iconButton(this, "arrow_left", "<", 34, theme.bgSurfaceAlt, theme.textPrimary, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { confirmLeaveEditor(); }
         });
         topBar.addView(backBtn);
@@ -830,7 +892,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         String disp = editingSpec.displayName != null && !editingSpec.displayName.isEmpty() ? editingSpec.displayName : editingSpec.variant;
-        TextView title = theme.label(this, disp + (dirty ? " \u2022" : ""), 15f, true, theme.textPrimary);
+        TextView title = new TextView(this);
+        title.setText(disp + (dirty ? " \u2022" : ""));
+        title.setTextColor(theme.textPrimary);
+        StudioUiTheme.applyHeadline(title, 16f);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(title);
@@ -839,7 +904,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         sub.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(sub);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = theme.dp(4);
+        tlp.leftMargin = theme.dp(6);
         tlp.rightMargin = theme.dp(4);
         topBar.addView(titleCol, tlp);
 
@@ -849,7 +914,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             this, "undo", "Undo", 30,
             canUndo ? theme.accentTonalBg : theme.bgSurfaceAlt,
             canUndo ? theme.accentTonalText : theme.textSecondary,
-            theme.border,
+            0,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { performUndo(); }
             }
@@ -858,7 +923,7 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             this, "redo", "Redo", 30,
             canRedo ? theme.accentTonalBg : theme.bgSurfaceAlt,
             canRedo ? theme.accentTonalText : theme.textSecondary,
-            theme.border,
+            0,
             new View.OnClickListener() {
                 @Override public void onClick(View v) { performRedo(); }
             }
@@ -869,7 +934,10 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
         TextView testBtn = theme.actionChip(this, "keyboard", sandboxVisible ? "Hide" : "Test", sandboxVisible, new View.OnClickListener() {
             @Override public void onClick(View v) { toggleSandbox(!sandboxVisible); }
         });
-        testBtn.setPadding(theme.dp(9), theme.dp(7), theme.dp(10), theme.dp(7));
+        if (!sandboxVisible) {
+            applyTonalPillChip(testBtn, "keyboard");
+        }
+        testBtn.setPadding(theme.dp(10), theme.dp(7), theme.dp(11), theme.dp(7));
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ulp.rightMargin = theme.dp(5);
         topBar.addView(testBtn, ulp);
@@ -878,12 +946,12 @@ public class LayoutStudioActivity extends Activity implements StudioKeyboardCont
             @Override public void onClick(View v) { saveAndApplyLive(); }
         });
         if (!dirty) {
-            saveBtn.setTextColor(theme.textSecondary);
+            applyTonalPillChip(saveBtn, "check");
         }
-        saveBtn.setPadding(theme.dp(11), theme.dp(7), theme.dp(11), theme.dp(7));
+        saveBtn.setPadding(theme.dp(11), theme.dp(7), theme.dp(12), theme.dp(7));
         topBar.addView(saveBtn);
 
-        final View moreBtn = theme.iconButton(this, "more", "...", 32, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new View.OnClickListener() {
+        final View moreBtn = theme.iconButton(this, "more", "...", 32, theme.bgSurfaceAlt, theme.textPrimary, 0, new View.OnClickListener() {
             @Override public void onClick(View v) { showEditorMenu(v); }
         });
         topBar.addView(moreBtn);

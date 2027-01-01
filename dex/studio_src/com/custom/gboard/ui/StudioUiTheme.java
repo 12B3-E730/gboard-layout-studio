@@ -15,15 +15,20 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.animation.OvershootInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
@@ -32,6 +37,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupWindow;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import com.custom.gboard.StudioFontManager;
@@ -47,6 +53,10 @@ import java.util.Locale;
 
 public final class StudioUiTheme {
     public static final int TAG_SNACKBAR_HOST = 0x534E4143;
+
+    // Material 3 Expressive motion curves
+    public static final PathInterpolator M3_EMPHASIZED = new PathInterpolator(0.2f, 0f, 0f, 1f);
+    public static final OvershootInterpolator M3_SPRING = new OvershootInterpolator(1.05f);
 
     private static volatile WeakReference<Context> sLiveKbThemeCtxDark;
     private static volatile WeakReference<Context> sLiveKbThemeCtxLight;
@@ -69,13 +79,16 @@ public final class StudioUiTheme {
         });
 
     public final boolean dark;
+    public final boolean dynamicColorActive;
     public final float density;
     public final StudioThemeTokens tokens;
     public boolean devLabels;
 
-    // Gboard Material3 DayNight Surface & Accent Palette (resolved from DayNightTheme)
+    // Studio Material You / Material 3 Surface & Accent Palette (API 34+ semantic -> API 31+ tonal -> DayNightTheme)
+    public final int bgSurfaceLowest;
     public final int bgPage;
     public final int bgSurface;
+    public final int bgSurfaceContainer;
     public final int bgSurfaceAlt;
     public final int bgSurfaceHighest;
     public final int bgKeyChar;
@@ -89,6 +102,10 @@ public final class StudioUiTheme {
     public final int onAccent;
     public final int accentTonalBg;
     public final int accentTonalText;
+    public final int secondary;
+    public final int onSecondary;
+    public final int tertiary;
+    public final int onTertiary;
     public final int rippleOverlay;
     public final int border;
     public final int errorBg;
@@ -121,45 +138,138 @@ public final class StudioUiTheme {
         this.dark = night == Configuration.UI_MODE_NIGHT_YES;
         this.density = resolvedCtx.getResources().getDisplayMetrics().density;
 
-        // Resolve authentic Material3 surface & color hierarchy directly from Gboard DayNightTheme
-        int defBg = dark ? 0xFF131314 : 0xFFFFFFFF;
-        int defSurf = dark ? 0xFF1E1F20 : 0xFFF0F4F9;
-        int defSurfHi = dark ? 0xFF282A2C : 0xFFE9EEF6;
-        int defSurfHighest = dark ? 0xFF333537 : 0xFFDDE3EA;
-        int defPrimary = dark ? 0xFFA8C7FA : 0xFF0B57D0;
-        int defOnPrimary = dark ? 0xFF062E6F : 0xFFFFFFFF;
-        int defPrimaryCont = dark ? 0xFF0842A0 : 0xFFD3E3FD;
-        int defOnPrimaryCont = dark ? 0xFFD3E3FD : 0xFF041E49;
-        int defOnSurface = dark ? 0xFFE3E3E3 : 0xFF1F1F1F;
-        int defOnSurfaceVar = dark ? 0xFFC4C7C5 : 0xFF444746;
-        int defOutline = dark ? 0xFF444746 : 0xFFC4C7C5;
+        // Resolve authentic Material3 Expressive surface & color hierarchy directly from Gboard DayNightTheme
+        int defSurfLowest = dark ? 0xFF0E0E11 : 0xFFFFFFFF;
+        int defBg = dark ? 0xFF121316 : 0xFFFAF8FD;
+        int defSurfLow = dark ? 0xFF1B1C20 : 0xFFF3F2F8;
+        int defSurfCont = dark ? 0xFF212227 : 0xFFECEAF3;
+        int defSurfHi = dark ? 0xFF2A2B32 : 0xFFE5E3EE;
+        int defSurfHighest = dark ? 0xFF34353E : 0xFFDCD9E6;
+        int defPrimary = dark ? 0xFFAFC6FF : 0xFF2956B8;
+        int defOnPrimary = dark ? 0xFF002D6E : 0xFFFFFFFF;
+        int defPrimaryCont = dark ? 0xFF0F439D : 0xFFD9E2FF;
+        int defOnPrimaryCont = dark ? 0xFFD9E2FF : 0xFF001945;
+        int defSecondary = dark ? 0xFFC0C6DC : 0xFF565E71;
+        int defOnSecondary = dark ? 0xFF293042 : 0xFFFFFFFF;
+        int defSecCont = dark ? 0xFF3F4759 : 0xFFDAE2F9;
+        int defOnSecCont = dark ? 0xFFDAE2F9 : 0xFF131C2B;
+        int defTertiary = dark ? 0xFF9CD4B5 : 0xFF2A6A4C;
+        int defOnTertiary = dark ? 0xFF003822 : 0xFFFFFFFF;
+        int defTertCont = dark ? 0xFF0C5135 : 0xFFB7F1D0;
+        int defOnTertCont = dark ? 0xFFB7F1D0 : 0xFF002112;
+        int defOnSurface = dark ? 0xFFE4E2E9 : 0xFF1A1B20;
+        int defOnSurfaceVar = dark ? 0xFFC5C6D0 : 0xFF45464F;
+        int defOutline = dark ? 0xFF45464F : 0xFFC5C6D0;
         int defErrCont = dark ? 0xFF8C1D18 : 0xFFF9DEDC;
         int defOnErrCont = dark ? 0xFFF9DEDC : 0xFF410E0B;
-        int defTertCont = dark ? 0xFF0F5223 : 0xFFC4EED0;
-        int defOnTertCont = dark ? 0xFFC4EED0 : 0xFF072711;
-        int defSecCont = dark ? 0xFF004A77 : 0xFFC2E7FF;
-        int defOnSecCont = dark ? 0xFFC2E7FF : 0xFF001D35;
 
-        this.bgPage = resolveM3(resolvedCtx, "colorSurface", android.R.attr.colorBackground, defBg);
-        this.bgSurface = resolveM3(resolvedCtx, "colorSurfaceContainerLow", 0, defSurf);
-        this.bgSurfaceAlt = resolveM3(resolvedCtx, "colorSurfaceContainerHigh", 0, defSurfHi);
-        this.bgSurfaceHighest = resolveM3(resolvedCtx, "colorSurfaceContainerHighest", 0, defSurfHighest);
-        this.textPrimary = resolveM3(resolvedCtx, "colorOnSurface", android.R.attr.textColorPrimary, defOnSurface);
-        this.textSecondary = resolveM3(resolvedCtx, "colorOnSurfaceVariant", android.R.attr.textColorSecondary, defOnSurfaceVar);
-        this.accent = resolveM3(resolvedCtx, "colorPrimary", android.R.attr.colorAccent, defPrimary);
-        this.onAccent = resolveM3(resolvedCtx, "colorOnPrimary", 0, defOnPrimary);
-        this.accentTonalBg = resolveM3(resolvedCtx, "colorPrimaryContainer", 0, defPrimaryCont);
-        this.accentTonalText = resolveM3(resolvedCtx, "colorOnPrimaryContainer", 0, defOnPrimaryCont);
-        this.border = resolveM3(resolvedCtx, "colorOutlineVariant", 0, defOutline);
-        this.errorBg = resolveM3(resolvedCtx, "colorErrorContainer", 0, defErrCont);
-        this.errorText = resolveM3(resolvedCtx, "colorOnErrorContainer", 0, defOnErrCont);
-        this.okBg = resolveM3(resolvedCtx, "colorTertiaryContainer", 0, defTertCont);
-        this.okText = resolveM3(resolvedCtx, "colorOnTertiaryContainer", 0, defOnTertCont);
-        this.warnBg = resolveM3(resolvedCtx, "colorSecondaryContainer", 0, defSecCont);
-        this.warnText = resolveM3(resolvedCtx, "colorOnSecondaryContainer", 0, defOnSecCont);
+        String mode = dark ? "dark" : "light";
+        int dynPrimary = resolveDynamicColor(ctx, "system_primary_" + mode, dark ? "system_accent1_200" : "system_accent1_600", 0);
+        this.dynamicColorActive = dynPrimary != 0;
 
-        int ctrlHighlight = resolveThemeColor(resolvedCtx, android.R.attr.colorControlHighlight, 0);
-        this.rippleOverlay = ctrlHighlight != 0 ? ctrlHighlight : (dark ? 0x28FFFFFF : 0x1A000000);
+        int fbSurfLowest = resolveM3(resolvedCtx, "colorSurfaceContainerLowest", 0, defSurfLowest);
+        int fbBg = resolveM3(resolvedCtx, "colorSurface", android.R.attr.colorBackground, defBg);
+        int fbSurfLow = resolveM3(resolvedCtx, "colorSurfaceContainerLow", 0, defSurfLow);
+        int fbSurfCont = resolveM3(resolvedCtx, "colorSurfaceContainer", 0, defSurfCont);
+        int fbSurfHi = resolveM3(resolvedCtx, "colorSurfaceContainerHigh", 0, defSurfHi);
+        int fbSurfHighest = resolveM3(resolvedCtx, "colorSurfaceContainerHighest", 0, defSurfHighest);
+        int fbOnSurface = resolveM3(resolvedCtx, "colorOnSurface", android.R.attr.textColorPrimary, defOnSurface);
+        int fbOnSurfaceVar = resolveM3(resolvedCtx, "colorOnSurfaceVariant", android.R.attr.textColorSecondary, defOnSurfaceVar);
+        int fbPrimary = resolveM3(resolvedCtx, "colorPrimary", android.R.attr.colorAccent, defPrimary);
+        int fbOnPrimary = resolveM3(resolvedCtx, "colorOnPrimary", 0, defOnPrimary);
+        int fbPrimaryCont = resolveM3(resolvedCtx, "colorPrimaryContainer", 0, defPrimaryCont);
+        int fbOnPrimaryCont = resolveM3(resolvedCtx, "colorOnPrimaryContainer", 0, defOnPrimaryCont);
+        int fbSecondary = resolveM3(resolvedCtx, "colorSecondary", 0, defSecondary);
+        int fbOnSecondary = resolveM3(resolvedCtx, "colorOnSecondary", 0, defOnSecondary);
+        int fbTertiary = resolveM3(resolvedCtx, "colorTertiary", 0, defTertiary);
+        int fbOnTertiary = resolveM3(resolvedCtx, "colorOnTertiary", 0, defOnTertiary);
+        int fbOutline = resolveM3(resolvedCtx, "colorOutlineVariant", 0, defOutline);
+        int fbErrCont = resolveM3(resolvedCtx, "colorErrorContainer", 0, defErrCont);
+        int fbOnErrCont = resolveM3(resolvedCtx, "colorOnErrorContainer", 0, defOnErrCont);
+        int fbTertCont = resolveM3(resolvedCtx, "colorTertiaryContainer", 0, defTertCont);
+        int fbOnTertCont = resolveM3(resolvedCtx, "colorOnTertiaryContainer", 0, defOnTertCont);
+        int fbSecCont = resolveM3(resolvedCtx, "colorSecondaryContainer", 0, defSecCont);
+        int fbOnSecCont = resolveM3(resolvedCtx, "colorOnSecondaryContainer", 0, defOnSecCont);
+
+        if (this.dynamicColorActive) {
+            int n1_0 = resolveSysColor(ctx, "system_neutral1_0");
+            int n1_10 = resolveSysColor(ctx, "system_neutral1_10");
+            int n1_50 = resolveSysColor(ctx, "system_neutral1_50");
+            int n1_100 = resolveSysColor(ctx, "system_neutral1_100");
+            int n1_700 = resolveSysColor(ctx, "system_neutral1_700");
+            int n1_800 = resolveSysColor(ctx, "system_neutral1_800");
+            int n1_900 = resolveSysColor(ctx, "system_neutral1_900");
+            int n1_1000 = resolveSysColor(ctx, "system_neutral1_1000");
+
+            int api31SurfLowest = dark
+                ? (n1_1000 != 0 && n1_900 != 0 ? blendColor(n1_1000, n1_900, 0.40f) : n1_1000)
+                : n1_0;
+            int api31Bg = dark
+                ? (n1_900 != 0 && n1_1000 != 0 ? blendColor(n1_900, n1_1000, 0.40f) : n1_900)
+                : (n1_10 != 0 && n1_50 != 0 ? blendColor(n1_10, n1_50, 0.25f) : n1_10);
+            int api31SurfLow = dark ? n1_900 : n1_50;
+            int api31SurfCont = dark
+                ? (n1_900 != 0 && n1_800 != 0 ? blendColor(n1_900, n1_800, 0.20f) : n1_900)
+                : (n1_50 != 0 && n1_100 != 0 ? blendColor(n1_50, n1_100, 0.20f) : n1_50);
+            int api31SurfHi = dark
+                ? (n1_900 != 0 && n1_800 != 0 ? blendColor(n1_900, n1_800, 0.70f) : n1_800)
+                : (n1_50 != 0 && n1_100 != 0 ? blendColor(n1_50, n1_100, 0.60f) : n1_100);
+            int api31SurfHighest = dark
+                ? (n1_800 != 0 && n1_700 != 0 ? blendColor(n1_800, n1_700, 0.20f) : n1_800)
+                : n1_100;
+
+            this.bgSurfaceLowest = resolveDynamicColor(ctx, "system_surface_container_lowest_" + mode, api31SurfLowest, fbSurfLowest);
+            this.bgPage = resolveDynamicColor(ctx, "system_surface_" + mode, api31Bg, fbBg);
+            this.bgSurface = resolveDynamicColor(ctx, "system_surface_container_low_" + mode, api31SurfLow, fbSurfLow);
+            this.bgSurfaceContainer = resolveDynamicColor(ctx, "system_surface_container_" + mode, api31SurfCont, fbSurfCont);
+            this.bgSurfaceAlt = resolveDynamicColor(ctx, "system_surface_container_high_" + mode, api31SurfHi, fbSurfHi);
+            this.bgSurfaceHighest = resolveDynamicColor(ctx, "system_surface_container_highest_" + mode, api31SurfHighest, fbSurfHighest);
+            this.textPrimary = resolveDynamicColor(ctx, "system_on_surface_" + mode, dark ? "system_neutral1_100" : "system_neutral1_900", fbOnSurface);
+            this.textSecondary = resolveDynamicColor(ctx, "system_on_surface_variant_" + mode, dark ? "system_neutral2_200" : "system_neutral2_700", fbOnSurfaceVar);
+            this.accent = dynPrimary;
+            this.onAccent = resolveDynamicColor(ctx, "system_on_primary_" + mode, dark ? "system_accent1_800" : "system_accent1_0", fbOnPrimary);
+            this.accentTonalBg = resolveDynamicColor(ctx, "system_primary_container_" + mode, dark ? "system_accent1_700" : "system_accent1_100", fbPrimaryCont);
+            this.accentTonalText = resolveDynamicColor(ctx, "system_on_primary_container_" + mode, dark ? "system_accent1_100" : "system_accent1_900", fbOnPrimaryCont);
+            this.secondary = resolveDynamicColor(ctx, "system_secondary_" + mode, dark ? "system_accent2_200" : "system_accent2_600", fbSecondary);
+            this.onSecondary = resolveDynamicColor(ctx, "system_on_secondary_" + mode, dark ? "system_accent2_800" : "system_accent2_0", fbOnSecondary);
+            this.warnBg = resolveDynamicColor(ctx, "system_secondary_container_" + mode, dark ? "system_accent2_700" : "system_accent2_100", fbSecCont);
+            this.warnText = resolveDynamicColor(ctx, "system_on_secondary_container_" + mode, dark ? "system_accent2_100" : "system_accent2_900", fbOnSecCont);
+            this.tertiary = resolveDynamicColor(ctx, "system_tertiary_" + mode, dark ? "system_accent3_200" : "system_accent3_600", fbTertiary);
+            this.onTertiary = resolveDynamicColor(ctx, "system_on_tertiary_" + mode, dark ? "system_accent3_800" : "system_accent3_0", fbOnTertiary);
+            this.okBg = resolveDynamicColor(ctx, "system_tertiary_container_" + mode, dark ? "system_accent3_700" : "system_accent3_100", fbTertCont);
+            this.okText = resolveDynamicColor(ctx, "system_on_tertiary_container_" + mode, dark ? "system_accent3_100" : "system_accent3_900", fbOnTertCont);
+            this.border = resolveDynamicColor(ctx, "system_outline_variant_" + mode, dark ? "system_neutral2_700" : "system_neutral2_200", fbOutline);
+            this.errorBg = resolveDynamicColor(ctx, "system_error_container_" + mode, 0, fbErrCont);
+            this.errorText = resolveDynamicColor(ctx, "system_on_error_container_" + mode, 0, fbOnErrCont);
+            this.rippleOverlay = withAlpha(this.textPrimary, dark ? 0x26 : 0x18);
+        } else {
+            this.bgSurfaceLowest = fbSurfLowest;
+            this.bgPage = fbBg;
+            this.bgSurface = fbSurfLow;
+            this.bgSurfaceContainer = fbSurfCont;
+            this.bgSurfaceAlt = fbSurfHi;
+            this.bgSurfaceHighest = fbSurfHighest;
+            this.textPrimary = fbOnSurface;
+            this.textSecondary = fbOnSurfaceVar;
+            this.accent = fbPrimary;
+            this.onAccent = fbOnPrimary;
+            this.accentTonalBg = fbPrimaryCont;
+            this.accentTonalText = fbOnPrimaryCont;
+            this.secondary = fbSecondary;
+            this.onSecondary = fbOnSecondary;
+            this.tertiary = fbTertiary;
+            this.onTertiary = fbOnTertiary;
+            this.border = fbOutline;
+            this.errorBg = fbErrCont;
+            this.errorText = fbOnErrCont;
+            this.okBg = fbTertCont;
+            this.okText = fbOnTertCont;
+            this.warnBg = fbSecCont;
+            this.warnText = fbOnSecCont;
+
+            int ctrlHighlight = resolveThemeColor(resolvedCtx, android.R.attr.colorControlHighlight, 0);
+            this.rippleOverlay = ctrlHighlight != 0 ? ctrlHighlight : (dark ? 0x28FFFFFF : 0x1A000000);
+        }
 
         // Live Gboard Keyboard Theme resolution (live IME Context or persisted sample -> Material3 surface)
         Context candidateKb = null;
@@ -279,6 +389,38 @@ public final class StudioUiTheme {
         return h == 0 ? 1 : h;
     }
 
+    private static int resolveSysColor(Context ctx, String name) {
+        if (ctx == null || name == null || name.isEmpty() || Build.VERSION.SDK_INT < 31) return 0;
+        try {
+            int id = ctx.getResources().getIdentifier(name, "color", "android");
+            if (id != 0) return ctx.getColor(id);
+        } catch (Throwable ignored) {}
+        return 0;
+    }
+
+    private static int resolveDynamicColor(Context ctx, String api34Name, String api31Name, int fallback) {
+        if (Build.VERSION.SDK_INT >= 34 && api34Name != null && !api34Name.isEmpty()) {
+            int c = resolveSysColor(ctx, api34Name);
+            if (c != 0) return c;
+        }
+        if (Build.VERSION.SDK_INT >= 31 && api31Name != null && !api31Name.isEmpty()) {
+            int c = resolveSysColor(ctx, api31Name);
+            if (c != 0) return c;
+        }
+        return fallback;
+    }
+
+    private static int resolveDynamicColor(Context ctx, String api34Name, int api31Color, int fallback) {
+        if (Build.VERSION.SDK_INT >= 34 && api34Name != null && !api34Name.isEmpty()) {
+            int c = resolveSysColor(ctx, api34Name);
+            if (c != 0) return c;
+        }
+        if (Build.VERSION.SDK_INT >= 31 && api31Color != 0) {
+            return api31Color;
+        }
+        return fallback;
+    }
+
     private int resolveM3(Context ctx, String tokenKey, int fallbackAndroidAttr, int fallbackHex) {
         int attrId = tokens != null ? tokens.getUiAttr(tokenKey) : 0;
         if (attrId != 0) {
@@ -367,6 +509,58 @@ public final class StudioUiTheme {
         return fallback;
     }
 
+    public static int withAlpha(int color, int alpha) {
+        int clamped = Math.max(0, Math.min(255, alpha));
+        return (color & 0x00FFFFFF) | (clamped << 24);
+    }
+
+    public static Typeface expressiveTypeface(int weight) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return Typeface.create(Typeface.SANS_SERIF, weight, false);
+        }
+        return weight >= 600 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+    }
+
+    public static void applyHeadline(TextView tv, float sp) {
+        if (tv == null) return;
+        tv.setTextSize(sp);
+        tv.setTypeface(expressiveTypeface(700));
+        tv.setLetterSpacing(-0.02f);
+    }
+
+    public static void applyTitle(TextView tv, float sp) {
+        if (tv == null) return;
+        tv.setTextSize(sp);
+        tv.setTypeface(expressiveTypeface(600));
+        tv.setLetterSpacing(-0.01f);
+    }
+
+    public static void applyLabel(TextView tv, float sp, boolean active) {
+        if (tv == null) return;
+        tv.setTextSize(sp);
+        tv.setTypeface(expressiveTypeface(active ? 600 : 500));
+        tv.setLetterSpacing(0.01f);
+    }
+
+    public static void applyExpressivePress(View v) {
+        if (v == null) return;
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View view, MotionEvent ev) {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    view.animate().cancel();
+                    view.animate().scaleX(0.955f).scaleY(0.955f)
+                        .setDuration(80L).setInterpolator(M3_EMPHASIZED).start();
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    view.animate().cancel();
+                    view.animate().scaleX(1f).scaleY(1f)
+                        .setDuration(220L).setInterpolator(M3_SPRING).start();
+                }
+                return false;
+            }
+        });
+    }
+
     public static int blendColor(int c1, int c2, float ratio) {
         float inv = 1f - ratio;
         int a = Math.round(Color.alpha(c1) * inv + Color.alpha(c2) * ratio);
@@ -444,6 +638,33 @@ public final class StudioUiTheme {
         mask.setColor(0xFFFFFFFF);
         mask.setCornerRadius(dp(radiusDp));
         int rc = (pressedColor != 0 && normalColor != 0) ? ((rippleOverlay & 0xFF000000) | (pressedColor & 0x00FFFFFF)) : rippleOverlay;
+        return new RippleDrawable(ColorStateList.valueOf(rc), base, mask);
+    }
+
+    public Drawable pillSurface(int fillColor, int pressedColor, int strokeColor, float strokeDp) {
+        return interactiveSurface(fillColor, pressedColor, 999f, strokeColor, strokeDp);
+    }
+
+    public Drawable connectedShape(int fillColor, int pressedColor, boolean first, boolean last, int strokeColor, float strokeDp) {
+        float outer = dp(24f);
+        float inner = dp(8f);
+        float tl = first ? outer : inner;
+        float bl = first ? outer : inner;
+        float tr = last ? outer : inner;
+        float br = last ? outer : inner;
+        float[] radii = new float[] {tl, tl, tr, tr, br, br, bl, bl};
+        GradientDrawable base = new GradientDrawable();
+        base.setColor(fillColor);
+        base.setCornerRadii(radii);
+        if (strokeDp > 0f && strokeColor != 0) {
+            base.setStroke(Math.max(1, dp(strokeDp)), strokeColor);
+        }
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(0xFFFFFFFF);
+        mask.setCornerRadii(radii);
+        int rc = (pressedColor != 0 && fillColor != 0)
+            ? ((rippleOverlay & 0xFF000000) | (pressedColor & 0x00FFFFFF))
+            : rippleOverlay;
         return new RippleDrawable(ColorStateList.valueOf(rc), base, mask);
     }
 
@@ -531,8 +752,8 @@ public final class StudioUiTheme {
     public LinearLayout card(Context ctx, int paddingDp) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(surfaceDrawable(bgSurface, 18f, border, 0.65f));
-        box.setElevation(dp(1f));
+        box.setBackground(surfaceDrawable(bgSurface, 24f, withAlpha(border, 0x2E), 0.5f));
+        box.setElevation(dp(1.5f));
         int p = dp(paddingDp);
         box.setPadding(p, p, p, p);
         return box;
@@ -542,56 +763,65 @@ public final class StudioUiTheme {
         LinearLayout track = new LinearLayout(ctx);
         track.setOrientation(LinearLayout.HORIZONTAL);
         track.setGravity(Gravity.CENTER_VERTICAL);
-        track.setBackground(surfaceDrawable(bgSurfaceAlt, 20f, border, 0.5f));
-        int p = dp(3);
+        track.setBackground(surfaceDrawable(bgSurfaceAlt, 28f, withAlpha(border, 0x24), 0.5f));
+        int p = dp(4);
         track.setPadding(p, p, p, p);
         return track;
     }
 
-    public TextView segmentedTab(Context ctx, String iconKey, String text, boolean active, View.OnClickListener clk) {
+    public TextView segmentedTab(Context ctx, String iconKey, String text, boolean active, final View.OnClickListener clk) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(12f);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        applyLabel(tv, 12.5f, active);
         int fg = active ? accentTonalText : textSecondary;
         tv.setTextColor(fg);
         tv.setGravity(Gravity.CENTER);
         tv.setBackground(active
-            ? interactiveSurface(accentTonalBg, bgKeySelected, 16f, 0, 0f)
-            : interactiveSurface(Color.TRANSPARENT, bgKeySelected, 16f, 0, 0f));
+            ? interactiveSurface(accentTonalBg, bgKeySelected, 22f, 0, 0f)
+            : interactiveSurface(Color.TRANSPARENT, bgKeySelected, 22f, 0, 0f));
         if (iconKey != null && !iconKey.isEmpty()) {
             Drawable d = nativeIcon(ctx, iconKey, fg);
             if (d != null) {
-                int s = dp(14);
+                int s = dp(15);
                 d.setBounds(0, 0, s, s);
                 tv.setCompoundDrawablesRelative(d, null, null, null);
-                tv.setCompoundDrawablePadding(dp(4));
+                tv.setCompoundDrawablePadding(dp(5));
             }
         }
-        tv.setPadding(dp(10), dp(7), dp(10), dp(7));
-        if (clk != null) tv.setOnClickListener(clk);
+        tv.setPadding(dp(12), dp(9), dp(12), dp(9));
+        tv.setMinimumHeight(dp(38));
+        applyExpressivePress(tv);
+        if (clk != null) {
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    v.animate().cancel();
+                    v.setScaleX(0.94f);
+                    v.animate().scaleX(1f).setDuration(220L).setInterpolator(M3_SPRING).start();
+                    clk.onClick(v);
+                }
+            });
+        }
         return tv;
     }
 
     public LinearLayout segmentedDotTab(
-        Context ctx, String text, boolean active, boolean showDot, int dotColor, View.OnClickListener clk
+        Context ctx, String text, boolean active, boolean showDot, int dotColor, final View.OnClickListener clk
     ) {
         LinearLayout pill = new LinearLayout(ctx);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(active
-            ? interactiveSurface(accentTonalBg, bgKeySelected, 16f, 0, 0f)
-            : interactiveSurface(Color.TRANSPARENT, bgKeySelected, 16f, 0, 0f));
-        pill.setPadding(dp(10), dp(7), dp(10), dp(7));
-        pill.setMinimumHeight(dp(36));
+            ? interactiveSurface(accentTonalBg, bgKeySelected, 22f, 0, 0f)
+            : interactiveSurface(Color.TRANSPARENT, bgKeySelected, 22f, 0, 0f));
+        pill.setPadding(dp(12), dp(8), dp(12), dp(8));
+        pill.setMinimumHeight(dp(38));
 
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(12f);
         tv.setSingleLine(true);
-        tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        applyLabel(tv, 12.5f, active);
         tv.setTextColor(active ? accentTonalText : textSecondary);
         pill.addView(tv);
 
@@ -605,7 +835,17 @@ public final class StudioUiTheme {
             dlp.leftMargin = dp(5);
             pill.addView(dot, dlp);
         }
-        if (clk != null) pill.setOnClickListener(clk);
+        applyExpressivePress(pill);
+        if (clk != null) {
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    v.animate().cancel();
+                    v.setScaleX(0.94f);
+                    v.animate().scaleX(1f).setDuration(220L).setInterpolator(M3_SPRING).start();
+                    clk.onClick(v);
+                }
+            });
+        }
         return pill;
     }
 
@@ -707,15 +947,20 @@ public final class StudioUiTheme {
         Context ctx, String title, String summary, boolean startExpanded,
         final View bodyView, final ToggleCallback onToggle
     ) {
-        LinearLayout wrap = card(ctx, 12);
+        LinearLayout wrap = card(ctx, 14);
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(2), dp(2), dp(2), dp(2));
+        header.setBackground(interactiveSurface(Color.TRANSPARENT, bgKeySelected, 16f, 0, 0f));
+        header.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.addView(label(ctx, title, 14f, true, textPrimary));
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(title);
+        titleTv.setTextColor(textPrimary);
+        applyTitle(titleTv, 14.5f);
+        textCol.addView(titleTv);
         if (summary != null && !summary.isEmpty()) {
             TextView sub = label(ctx, summary, 11.5f, false, textSecondary);
             sub.setMaxLines(1);
@@ -724,8 +969,9 @@ public final class StudioUiTheme {
         }
         header.addView(textCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        final ImageView chevron = makeIcon(ctx, startExpanded ? "expand_less" : "expand_more", 18, textSecondary, startExpanded ? "-" : "+");
-        header.addView(chevron, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        final ImageView chevron = makeIcon(ctx, "expand_more", 20, textSecondary, "v");
+        chevron.setRotation(startExpanded ? 180f : 0f);
+        header.addView(chevron, new LinearLayout.LayoutParams(dp(24), dp(24)));
 
         final boolean[] expanded = new boolean[] {startExpanded};
         bodyView.setVisibility(startExpanded ? View.VISIBLE : View.GONE);
@@ -735,9 +981,28 @@ public final class StudioUiTheme {
         header.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 expanded[0] = !expanded[0];
-                bodyView.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
-                Drawable d = nativeIcon(v.getContext(), expanded[0] ? "expand_less" : "expand_more", textSecondary);
-                if (d != null) chevron.setImageDrawable(d);
+                chevron.animate().cancel();
+                chevron.animate()
+                    .rotation(expanded[0] ? 180f : 0f)
+                    .setDuration(220L)
+                    .setInterpolator(M3_EMPHASIZED)
+                    .start();
+                bodyView.animate().cancel();
+                if (expanded[0]) {
+                    bodyView.setAlpha(0f);
+                    bodyView.setTranslationY(-dp(6));
+                    bodyView.setVisibility(View.VISIBLE);
+                    bodyView.animate()
+                        .alpha(1f)
+                        .translationY(0f)
+                        .setDuration(220L)
+                        .setInterpolator(M3_EMPHASIZED)
+                        .start();
+                } else {
+                    bodyView.setAlpha(1f);
+                    bodyView.setTranslationY(0f);
+                    bodyView.setVisibility(View.GONE);
+                }
                 if (onToggle != null) onToggle.onToggled(expanded[0]);
             }
         });
@@ -750,7 +1015,8 @@ public final class StudioUiTheme {
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(13f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTypeface(expressiveTypeface(700));
+        tv.setLetterSpacing(0.01f);
         tv.setTextColor(accent);
         tv.setPadding(0, dp(2), 0, dp(4));
         return tv;
@@ -760,7 +1026,12 @@ public final class StudioUiTheme {
         TextView tv = new TextView(ctx);
         tv.setText(text);
         tv.setTextSize(sp);
-        if (bold) tv.setTypeface(Typeface.DEFAULT_BOLD);
+        if (bold) {
+            tv.setTypeface(expressiveTypeface(sp >= 16f ? 700 : 600));
+            if (sp >= 15f) tv.setLetterSpacing(-0.01f);
+        } else {
+            tv.setTypeface(expressiveTypeface(400));
+        }
         tv.setTextColor(color);
         return tv;
     }
@@ -768,11 +1039,12 @@ public final class StudioUiTheme {
     public TextView badge(Context ctx, String text, int fillColor, int textColor) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(10f);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setTextSize(10.5f);
+        tv.setTypeface(expressiveTypeface(600));
+        tv.setLetterSpacing(0.02f);
         tv.setTextColor(textColor);
-        tv.setBackground(surfaceDrawable(fillColor, 8f, 0, 0f));
-        tv.setPadding(dp(8), dp(2.5f), dp(8), dp(2.5f));
+        tv.setBackground(surfaceDrawable(fillColor, 999f, 0, 0f));
+        tv.setPadding(dp(9), dp(3f), dp(9), dp(3f));
         return tv;
     }
 
@@ -806,7 +1078,7 @@ public final class StudioUiTheme {
         hitWrapper.setMinimumHeight(hitPx);
 
         FrameLayout visualBox = new FrameLayout(ctx);
-        visualBox.setBackground(interactiveSurface(bgColor, bgKeySelected, boxDp * 0.32f, strokeColor, strokeColor != 0 ? 0.7f : 0f));
+        visualBox.setBackground(pillSurface(bgColor, bgKeySelected, strokeColor != 0 ? withAlpha(strokeColor, 0x3A) : 0, strokeColor != 0 ? 0.5f : 0f));
         Drawable d = nativeIcon(ctx, iconKey, tintColor);
         if (d != null) {
             ImageView iv = new ImageView(ctx);
@@ -820,7 +1092,7 @@ public final class StudioUiTheme {
             TextView tv = new TextView(ctx);
             tv.setText(fallbackText);
             tv.setTextSize(12.5f);
-            tv.setTypeface(Typeface.DEFAULT_BOLD);
+            tv.setTypeface(expressiveTypeface(600));
             tv.setTextColor(tintColor);
             tv.setGravity(Gravity.CENTER);
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -833,14 +1105,17 @@ public final class StudioUiTheme {
         vlp.gravity = Gravity.CENTER;
         hitWrapper.addView(visualBox, vlp);
 
-        if (clk != null) hitWrapper.setOnClickListener(clk);
+        if (clk != null) {
+            hitWrapper.setOnClickListener(clk);
+            applyExpressivePress(hitWrapper);
+        }
         return hitWrapper;
     }
 
-    /** Creates an interactive switch using Gboard's native MaterialSwitch layout when available. */
+    /** Creates an interactive switch styled with Material You colors on API 31+ or Gboard's MaterialSwitch otherwise. */
     public CompoundButton createSwitch(Context ctx, boolean checked) {
         CompoundButton sw = null;
-        if (tokens != null) {
+        if (!dynamicColorActive && tokens != null) {
             int layId = tokens.getUiLayoutId(ctx, "material_switch");
             if (layId != 0) {
                 try {
@@ -852,7 +1127,11 @@ public final class StudioUiTheme {
             }
         }
         if (sw == null) {
-            sw = new Switch(ctx);
+            Switch nativeSw = new Switch(ctx);
+            styleMaterialSwitch(nativeSw);
+            sw = nativeSw;
+        } else if (sw instanceof Switch) {
+            styleMaterialSwitch((Switch) sw);
         }
         sw.setChecked(checked);
         sw.setClickable(true);
@@ -860,7 +1139,60 @@ public final class StudioUiTheme {
         return sw;
     }
 
-    /** Builds a full-width Gboard Expressive switch card row backed by MaterialSwitch. */
+    private void styleMaterialSwitch(Switch sw) {
+        if (sw == null) return;
+        sw.setShowText(false);
+        sw.setSplitTrack(false);
+        sw.setSwitchMinWidth(dp(52));
+        sw.setTrackTintList(null);
+        sw.setThumbTintList(null);
+
+        GradientDrawable trackOn = new GradientDrawable();
+        trackOn.setShape(GradientDrawable.RECTANGLE);
+        trackOn.setCornerRadius(dp(16));
+        trackOn.setColor(accent);
+        trackOn.setSize(dp(52), dp(32));
+
+        GradientDrawable trackOff = new GradientDrawable();
+        trackOff.setShape(GradientDrawable.RECTANGLE);
+        trackOff.setCornerRadius(dp(16));
+        trackOff.setColor(bgSurfaceHighest);
+        trackOff.setStroke(Math.max(1, dp(1.5f)), withAlpha(textSecondary, 0x99));
+        trackOff.setSize(dp(52), dp(32));
+
+        StateListDrawable track = new StateListDrawable();
+        track.addState(new int[] { android.R.attr.state_checked }, trackOn);
+        track.addState(new int[0], trackOff);
+        sw.setTrackDrawable(track);
+
+        GradientDrawable thumbOnShape = new GradientDrawable();
+        thumbOnShape.setShape(GradientDrawable.OVAL);
+        thumbOnShape.setColor(onAccent);
+        thumbOnShape.setSize(dp(24), dp(24));
+        InsetDrawable thumbOn = new InsetDrawable(thumbOnShape, dp(4));
+
+        GradientDrawable thumbOffShape = new GradientDrawable();
+        thumbOffShape.setShape(GradientDrawable.OVAL);
+        thumbOffShape.setColor(textSecondary);
+        thumbOffShape.setSize(dp(16), dp(16));
+        InsetDrawable thumbOff = new InsetDrawable(thumbOffShape, dp(8));
+
+        StateListDrawable thumb = new StateListDrawable();
+        thumb.addState(new int[] { android.R.attr.state_checked }, thumbOn);
+        thumb.addState(new int[0], thumbOff);
+        sw.setThumbDrawable(thumb);
+    }
+
+    public void styleSeekBar(SeekBar sb) {
+        if (sb == null) return;
+        ColorStateList accentList = ColorStateList.valueOf(accent);
+        ColorStateList trackBgList = ColorStateList.valueOf(bgSurfaceHighest);
+        sb.setProgressTintList(accentList);
+        sb.setThumbTintList(accentList);
+        sb.setProgressBackgroundTintList(trackBgList);
+    }
+
+    /** Builds a full-width M3 Expressive switch container row backed by MaterialSwitch. */
     public LinearLayout switchRow(
         Context ctx,
         String title,
@@ -871,13 +1203,16 @@ public final class StudioUiTheme {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        Drawable cardBg = cloneUiDrawable(ctx, "card_expressive_bg");
-        row.setBackground(cardBg != null ? cardBg : interactiveSurface(bgSurfaceAlt, bgKeySelected, 14f, border, 0.5f));
-        row.setPadding(dp(12), dp(10), dp(10), dp(10));
+        row.setBackground(interactiveSurface(bgSurfaceAlt, bgKeySelected, 22f, 0, 0f));
+        row.setPadding(dp(16), dp(12), dp(14), dp(12));
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.addView(label(ctx, title, 13f, true, textPrimary));
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(title);
+        titleTv.setTextColor(textPrimary);
+        applyTitle(titleTv, 13.5f);
+        textCol.addView(titleTv);
         if (subtitle != null && !subtitle.isEmpty()) {
             textCol.addView(label(ctx, subtitle, 11.5f, false, textSecondary));
         }
@@ -888,7 +1223,7 @@ public final class StudioUiTheme {
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
-        slp.leftMargin = dp(10);
+        slp.leftMargin = dp(12);
         row.addView(sw, slp);
         row.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sw.toggle(); }
@@ -906,18 +1241,29 @@ public final class StudioUiTheme {
         LinearLayout bar = new LinearLayout(host.getContext());
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        int bg = t.dark ? t.bgSurfaceHighest : 0xFF303030;
-        int fg = t.dark ? t.textPrimary : 0xFFF2F2F2;
-        bar.setBackground(t.surfaceDrawable(bg, 14f, t.accent, 0.8f));
-        bar.setElevation(t.dp(8));
-        bar.setPadding(t.dp(14), t.dp(11), t.dp(14), t.dp(11));
+        int bg = t.dark ? t.bgSurfaceHighest : blendColor(t.textPrimary, t.bgPage, 0.08f);
+        int fg = t.dark ? t.textPrimary : t.bgSurfaceLowest;
+        bar.setBackground(t.surfaceDrawable(bg, 24f, withAlpha(t.border, 0x33), 0.5f));
+        bar.setElevation(t.dp(10));
+        bar.setPadding(t.dp(10), t.dp(10), t.dp(18), t.dp(10));
 
-        ImageView icon = t.makeIcon(host.getContext(), "check", 16, t.okText, "*");
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(t.dp(16), t.dp(16));
-        ilp.rightMargin = t.dp(9);
-        bar.addView(icon, ilp);
+        FrameLayout checkBadge = new FrameLayout(host.getContext());
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.OVAL);
+        badgeBg.setColor(t.okBg);
+        checkBadge.setBackground(badgeBg);
+        ImageView icon = t.makeIcon(host.getContext(), "check", 15, t.okText, "*");
+        FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(t.dp(15), t.dp(15));
+        icLp.gravity = Gravity.CENTER;
+        checkBadge.addView(icon, icLp);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(t.dp(26), t.dp(26));
+        blp.rightMargin = t.dp(11);
+        bar.addView(checkBadge, blp);
 
-        TextView msgTv = t.label(host.getContext(), message, 13f, true, fg);
+        TextView msgTv = new TextView(host.getContext());
+        msgTv.setText(message);
+        msgTv.setTextColor(fg);
+        applyLabel(msgTv, 13f, true);
         msgTv.setMaxLines(2);
         msgTv.setEllipsize(TextUtils.TruncateAt.END);
         msgTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -935,18 +1281,33 @@ public final class StudioUiTheme {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         );
         lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        lp.leftMargin = t.dp(14);
-        lp.rightMargin = t.dp(14);
-        lp.bottomMargin = t.dp(18);
+        lp.leftMargin = t.dp(16);
+        lp.rightMargin = t.dp(16);
+        lp.bottomMargin = t.dp(20);
 
         bar.setAlpha(0f);
-        bar.setTranslationY(t.dp(16));
+        bar.setScaleX(0.94f);
+        bar.setScaleY(0.94f);
+        bar.setTranslationY(t.dp(24));
         host.addView(bar, lp);
-        bar.animate().alpha(1f).translationY(0f).setDuration(180L).start();
+        bar.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(M3_SPRING)
+            .start();
         bar.postDelayed(new Runnable() {
             @Override public void run() {
                 if (targetBar.getParent() == targetHost) {
-                    targetBar.animate().alpha(0f).translationY(t.dp(12)).setDuration(180L)
+                    targetBar.animate()
+                        .alpha(0f)
+                        .scaleX(0.96f)
+                        .scaleY(0.96f)
+                        .translationY(t.dp(14))
+                        .setDuration(180L)
+                        .setInterpolator(M3_EMPHASIZED)
                         .withEndAction(new Runnable() {
                             @Override public void run() { targetHost.removeView(targetBar); }
                         }).start();
@@ -994,16 +1355,18 @@ public final class StudioUiTheme {
         }
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(13f);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        int fill = destructive ? errorBg : (primary ? accent : bgSurfaceAlt);
+        applyLabel(b, 13.5f, true);
+        int fill = destructive ? errorBg : (primary ? accent : accentTonalBg);
         int pressed = destructive ? errorText : bgKeySelected;
-        int fg = destructive ? errorText : (primary ? onAccent : textPrimary);
+        int fg = destructive ? errorText : (primary ? onAccent : accentTonalText);
         b.setTextColor(fg);
-        b.setBackground(interactiveSurface(fill, pressed, 20f, primary || destructive ? 0 : border, primary || destructive ? 0f : 0.7f));
-        b.setPadding(dp(16), dp(9), dp(16), dp(9));
-        b.setMinHeight(dp(40));
+        b.setBackground(pillSurface(fill, pressed, 0, 0f));
+        b.setPadding(dp(18), dp(10), dp(18), dp(10));
+        b.setMinHeight(dp(44));
+        b.setMinimumHeight(dp(44));
         b.setMinWidth(0);
+        b.setElevation(primary && !destructive ? dp(1f) : 0f);
+        applyExpressivePress(b);
         return b;
     }
 
@@ -1014,30 +1377,30 @@ public final class StudioUiTheme {
     public TextView actionChip(Context ctx, String iconKey, String text, boolean active, View.OnClickListener clk) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(12f);
         tv.setSingleLine(true);
         tv.setEllipsize(TextUtils.TruncateAt.END);
-        tv.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        applyLabel(tv, 12.5f, active);
         int fg = active ? onAccent : textPrimary;
         tv.setTextColor(fg);
         tv.setGravity(Gravity.CENTER);
-        tv.setBackground(interactiveSurface(
+        tv.setBackground(pillSurface(
             active ? accent : bgSurfaceAlt,
             bgKeySelected,
-            20f,
-            active ? 0 : border,
-            active ? 0f : 0.7f
+            active ? 0 : withAlpha(border, 0x33),
+            active ? 0f : 0.5f
         ));
         if (iconKey != null && !iconKey.isEmpty()) {
             Drawable d = nativeIcon(ctx, iconKey, fg);
             if (d != null) {
-                int s = dp(15);
+                int s = dp(16);
                 d.setBounds(0, 0, s, s);
                 tv.setCompoundDrawablesRelative(d, null, null, null);
                 tv.setCompoundDrawablePadding(dp(5));
             }
         }
-        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tv.setPadding(dp(14), dp(8), dp(14), dp(8));
+        tv.setMinimumHeight(dp(36));
+        applyExpressivePress(tv);
         if (clk != null) tv.setOnClickListener(clk);
         return tv;
     }
@@ -1048,10 +1411,11 @@ public final class StudioUiTheme {
         et.setText(value != null ? value : "");
         et.setSingleLine(singleLine);
         et.setTextSize(13.5f);
+        et.setTypeface(expressiveTypeface(400));
         et.setTextColor(textPrimary);
         et.setHintTextColor(textSecondary);
-        et.setBackground(surfaceDrawable(bgSurfaceAlt, 12f, border, 0.7f));
-        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        et.setBackground(surfaceDrawable(bgSurfaceAlt, 18f, withAlpha(border, 0x40), 0.5f));
+        et.setPadding(dp(14), dp(11), dp(14), dp(11));
         return et;
     }
 
@@ -1106,10 +1470,9 @@ public final class StudioUiTheme {
 
         LinearLayout card = new LinearLayout(ctx);
         card.setOrientation(LinearLayout.VERTICAL);
-        Drawable menuBg = cloneUiDrawable(ctx, "menu_card_bg");
-        card.setBackground(menuBg != null ? menuBg : surfaceDrawable(bgSurfaceHighest, 20f, border, 0.7f));
-        card.setElevation(dp(10));
-        int p = dp(6);
+        card.setBackground(surfaceDrawable(bgSurfaceHighest, 24f, withAlpha(border, 0x33), 0.5f));
+        card.setElevation(dp(12));
+        int p = dp(8);
         card.setPadding(p, p, p, p);
 
         final int maxMenuH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.6f);
@@ -1126,10 +1489,10 @@ public final class StudioUiTheme {
         card.addView(sv, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        final PopupWindow pw = new PopupWindow(card, dp(236), ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        final PopupWindow pw = new PopupWindow(card, dp(244), ViewGroup.LayoutParams.WRAP_CONTENT, true);
         pw.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         pw.setOutsideTouchable(true);
-        pw.setElevation(dp(10));
+        pw.setElevation(dp(12));
 
         for (final MenuOption opt : options) {
             if (opt == null) continue;
@@ -1138,10 +1501,10 @@ public final class StudioUiTheme {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackground(interactiveSurface(
                 opt.checked ? accentTonalBg : Color.TRANSPARENT,
-                bgKeySelected, 14f, 0, 0f
+                bgKeySelected, 16f, 0, 0f
             ));
-            row.setPadding(dp(12), dp(11), dp(12), dp(11));
-            row.setMinimumHeight(dp(44));
+            row.setPadding(dp(14), dp(11), dp(14), dp(11));
+            row.setMinimumHeight(dp(46));
 
             int fg = opt.destructive ? errorText : (opt.checked ? accentTonalText : textPrimary);
             int icTint = opt.destructive ? errorText : (opt.checked ? accentTonalText : textSecondary);
@@ -1151,7 +1514,10 @@ public final class StudioUiTheme {
                 ilp.rightMargin = dp(12);
                 row.addView(iv, ilp);
             }
-            TextView tv = label(ctx, opt.title, 13.5f, opt.checked || opt.destructive, fg);
+            TextView tv = new TextView(ctx);
+            tv.setText(opt.title);
+            tv.setTextColor(fg);
+            applyLabel(tv, 13.5f, opt.checked || opt.destructive);
             tv.setMaxLines(1);
             tv.setEllipsize(TextUtils.TruncateAt.END);
             tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1318,31 +1684,34 @@ public final class StudioUiTheme {
             final StudioDialog handle = new StudioDialog(dlg);
 
             FrameLayout scrim = new FrameLayout(hostCtx);
-            scrim.setBackgroundColor(0x88000000);
+            final View scrimBackdrop = new View(hostCtx);
+            scrimBackdrop.setBackgroundColor(0x88000000);
+            scrim.addView(scrimBackdrop, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             if (cancelable) {
-                scrim.setOnClickListener(new View.OnClickListener() {
+                scrimBackdrop.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { handle.cancel(); }
                 });
             }
 
-            LinearLayout sheet = new LinearLayout(hostCtx);
+            final LinearLayout sheet = new LinearLayout(hostCtx);
             sheet.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable sheetBg = new GradientDrawable();
             sheetBg.setColor(t.bgSurfaceAlt);
-            float rTop = t.dp(26);
+            float rTop = t.dp(30);
             sheetBg.setCornerRadii(new float[] {rTop, rTop, rTop, rTop, 0f, 0f, 0f, 0f});
-            sheetBg.setStroke(Math.max(1, t.dp(0.6f)), t.border);
+            sheetBg.setStroke(Math.max(1, t.dp(0.5f)), withAlpha(t.border, 0x28));
             sheet.setBackground(sheetBg);
-            sheet.setElevation(t.dp(16));
-            sheet.setPadding(t.dp(18), t.dp(10), t.dp(18), t.dp(16));
+            sheet.setElevation(t.dp(18));
+            sheet.setPadding(t.dp(20), t.dp(12), t.dp(20), t.dp(18));
             sheet.setClickable(true);
 
-            // Top Gboard BottomSheet drag handle pill
+            // Top M3 Expressive BottomSheet drag handle pill
             View handlePill = new View(hostCtx);
-            handlePill.setBackground(t.surfaceDrawable(t.border, 4f, 0, 0f));
-            FrameLayout.LayoutParams hplp = new FrameLayout.LayoutParams(t.dp(36), t.dp(4));
+            handlePill.setBackground(t.surfaceDrawable(withAlpha(t.textSecondary, 0x55), 999f, 0, 0f));
+            FrameLayout.LayoutParams hplp = new FrameLayout.LayoutParams(t.dp(40), t.dp(4));
             hplp.gravity = Gravity.CENTER_HORIZONTAL;
-            hplp.bottomMargin = t.dp(10);
+            hplp.bottomMargin = t.dp(14);
             FrameLayout pillWrap = new FrameLayout(hostCtx);
             pillWrap.addView(handlePill, hplp);
             sheet.addView(pillWrap);
@@ -1353,21 +1722,24 @@ public final class StudioUiTheme {
             hdr.setGravity(Gravity.CENTER_VERTICAL);
             if (iconKey != null && !iconKey.isEmpty()) {
                 View icBadge = t.iconButton(
-                    hostCtx, iconKey, "", 32,
+                    hostCtx, iconKey, "", 40,
                     destructive ? t.errorBg : t.accentTonalBg,
                     destructive ? t.errorText : t.accentTonalText,
                     0, null
                 );
                 LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                iclp.rightMargin = t.dp(10);
+                iclp.rightMargin = t.dp(12);
                 hdr.addView(icBadge, iclp);
             }
-            TextView titleTv = t.label(hostCtx, title != null ? title : "", 17f, true, destructive ? t.errorText : t.textPrimary);
+            TextView titleTv = new TextView(hostCtx);
+            titleTv.setText(title != null ? title : "");
+            titleTv.setTextColor(destructive ? t.errorText : t.textPrimary);
+            applyHeadline(titleTv, 18.5f);
             titleTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             hdr.addView(titleTv);
 
             if (cancelable) {
-                hdr.addView(t.iconButton(hostCtx, "close", "X", 28, t.bgSurface, t.textSecondary, t.border, new View.OnClickListener() {
+                hdr.addView(t.iconButton(hostCtx, "close", "X", 32, t.bgSurface, t.textSecondary, 0, new View.OnClickListener() {
                     @Override public void onClick(View v) { handle.cancel(); }
                 }));
             }
@@ -1375,7 +1747,7 @@ public final class StudioUiTheme {
 
             if (message != null && !message.isEmpty()) {
                 TextView msgTv = t.label(hostCtx, message, 13.5f, false, t.textSecondary);
-                msgTv.setPadding(0, t.dp(6), 0, t.dp(6));
+                msgTv.setPadding(0, t.dp(8), 0, t.dp(8));
                 sheet.addView(msgTv);
             }
 
@@ -1391,31 +1763,36 @@ public final class StudioUiTheme {
                     row.setGravity(Gravity.CENTER_VERTICAL);
                     row.setBackground(t.interactiveSurface(
                         opt.highlighted ? t.accentTonalBg : t.bgSurface,
-                        t.bgKeySelected, 16f, t.border, 0.55f
+                        t.bgKeySelected, 20f, 0, 0f
                     ));
-                    row.setPadding(t.dp(12), t.dp(11), t.dp(12), t.dp(11));
+                    row.setPadding(t.dp(14), t.dp(12), t.dp(14), t.dp(12));
                     LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rlp.bottomMargin = t.dp(7);
+                    rlp.bottomMargin = t.dp(8);
 
                     if (opt.iconKey != null && !opt.iconKey.isEmpty()) {
                         View ic = t.iconButton(
-                            hostCtx, opt.iconKey, "", 32,
+                            hostCtx, opt.iconKey, "", 40,
                             opt.highlighted ? t.bgPage : t.bgSurfaceAlt,
                             opt.highlighted ? t.accent : t.textPrimary,
                             0, null
                         );
                         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        ilp.rightMargin = t.dp(10);
+                        ilp.rightMargin = t.dp(12);
                         row.addView(ic, ilp);
                     }
                     LinearLayout txt = new LinearLayout(hostCtx);
                     txt.setOrientation(LinearLayout.VERTICAL);
-                    txt.addView(t.label(hostCtx, opt.title, 13.5f, true, opt.highlighted ? t.accentTonalText : t.textPrimary));
+                    TextView optTitle = new TextView(hostCtx);
+                    optTitle.setText(opt.title);
+                    optTitle.setTextColor(opt.highlighted ? t.accentTonalText : t.textPrimary);
+                    applyTitle(optTitle, 14f);
+                    txt.addView(optTitle);
                     if (opt.subtitle != null && !opt.subtitle.isEmpty()) {
                         txt.addView(t.label(hostCtx, opt.subtitle, 11.5f, false, t.textSecondary));
                     }
                     row.addView(txt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                     row.addView(t.makeIcon(hostCtx, "arrow_right", 16, t.textSecondary, ">"));
+                    applyExpressivePress(row);
                     row.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             handle.dismiss();
@@ -1426,14 +1803,11 @@ public final class StudioUiTheme {
                 }
             } else if (listAdapter != null) {
                 int cnt = listAdapter.getCount();
-                Drawable cardBg = t.cloneUiDrawable(hostCtx, "card_expressive_bg");
                 for (int i = 0; i < cnt; i++) {
                     final int idx = i;
                     View itemView = listAdapter.getView(i, null, bodyHolder);
                     FrameLayout rowWrap = new FrameLayout(hostCtx);
-                    rowWrap.setBackground(cardBg != null && cardBg.getConstantState() != null
-                        ? cardBg.getConstantState().newDrawable(hostCtx.getResources(), hostCtx.getTheme()).mutate()
-                        : t.interactiveSurface(t.bgSurface, t.bgKeySelected, 14f, t.border, 0.55f));
+                    rowWrap.setBackground(t.interactiveSurface(t.bgSurface, t.bgKeySelected, 20f, 0, 0f));
                     rowWrap.addView(itemView, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                     rowWrap.setOnClickListener(new View.OnClickListener() {
@@ -1443,7 +1817,7 @@ public final class StudioUiTheme {
                         }
                     });
                     LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    rlp.bottomMargin = t.dp(6);
+                    rlp.bottomMargin = t.dp(7);
                     bodyHolder.addView(rowWrap, rlp);
                 }
             } else if (items != null) {
@@ -1459,16 +1833,15 @@ public final class StudioUiTheme {
                             }
                         });
                         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        rlp.bottomMargin = t.dp(6);
+                        rlp.bottomMargin = t.dp(7);
                         bodyHolder.addView(sRow, rlp);
                     } else {
                         LinearLayout row = new LinearLayout(hostCtx);
                         row.setOrientation(LinearLayout.HORIZONTAL);
                         row.setGravity(Gravity.CENTER_VERTICAL);
-                        Drawable cardBg = t.cloneUiDrawable(hostCtx, "card_expressive_bg");
-                        row.setBackground(cardBg != null ? cardBg : t.interactiveSurface(t.bgSurface, t.bgKeySelected, 14f, t.border, 0.55f));
-                        row.setPadding(t.dp(14), t.dp(12), t.dp(14), t.dp(12));
-                        row.setMinimumHeight(t.dp(46));
+                        row.setBackground(t.interactiveSurface(t.bgSurface, t.bgKeySelected, 20f, 0, 0f));
+                        row.setPadding(t.dp(16), t.dp(13), t.dp(16), t.dp(13));
+                        row.setMinimumHeight(t.dp(48));
                         TextView tv = t.label(hostCtx, itemLbl, 13.5f, false, t.textPrimary);
                         tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                         row.addView(tv);
@@ -1479,7 +1852,7 @@ public final class StudioUiTheme {
                             }
                         });
                         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        rlp.bottomMargin = t.dp(6);
+                        rlp.bottomMargin = t.dp(7);
                         bodyHolder.addView(row, rlp);
                     }
                 }
@@ -1575,11 +1948,43 @@ public final class StudioUiTheme {
             scrim.addView(sheet, slp);
             dlg.setContentView(scrim);
 
+            scrimBackdrop.setAlpha(0f);
+            sheet.setAlpha(0f);
+            sheet.setTranslationY(t.dp(56));
+            dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+                @Override public void onShow(DialogInterface d) {
+                    scrimBackdrop.animate().cancel();
+                    sheet.animate().cancel();
+                    scrimBackdrop.animate().alpha(1f).setDuration(220L).setInterpolator(M3_EMPHASIZED).start();
+                    sheet.animate().alpha(1f).translationY(0f).setDuration(300L).setInterpolator(M3_EMPHASIZED).start();
+                }
+            });
+
             Window w = dlg.getWindow();
             if (w != null) {
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+                try {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    w.setStatusBarColor(Color.TRANSPARENT);
+                    w.setNavigationBarColor(t.bgSurfaceAlt);
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController ic = w.getInsetsController();
+                        if (ic != null) {
+                            int navMask = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                            ic.setSystemBarsAppearance(t.dark ? 0 : navMask, navMask);
+                        }
+                    } else {
+                        View decor = w.getDecorView();
+                        if (decor != null) {
+                            int flags = decor.getSystemUiVisibility();
+                            int lightNav = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            flags = t.dark ? (flags & ~lightNav) : (flags | lightNav);
+                            decor.setSystemUiVisibility(flags);
+                        }
+                    }
+                } catch (Throwable ignored) {}
             }
             return handle;
         }

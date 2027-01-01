@@ -344,7 +344,13 @@ public final class StudioSubtypeMux {
                 ? tokens.basePrimeXmlId
                 : sCachedBasePrimeXmlId;
             if (basePrimeXmlId == 0 && ctx != null) {
-                basePrimeXmlId = StudioThemeTokens.resolveRes(ctx, "xml", "@xml/APKTOOL_DUMMYVAL_0x7f170493");
+                String fallbackPrimeRef = (tokens != null && tokens.basePrimeXmlRef != null && !tokens.basePrimeXmlRef.isEmpty())
+                    ? tokens.basePrimeXmlRef
+                    : "@xml/APKTOOL_DUMMYVAL_0x7f170493";
+                basePrimeXmlId = StudioThemeTokens.resolveRes(ctx, "xml", fallbackPrimeRef);
+                if (basePrimeXmlId == 0 && !"@xml/APKTOOL_DUMMYVAL_0x7f170493".equals(fallbackPrimeRef)) {
+                    basePrimeXmlId = StudioThemeTokens.resolveRes(ctx, "xml", "@xml/APKTOOL_DUMMYVAL_0x7f170493");
+                }
             }
             int studioBaseXmlId = ctx != null
                 ? StudioThemeTokens.resolveRes(ctx, "xml", "@xml/keyboard_studio_base")

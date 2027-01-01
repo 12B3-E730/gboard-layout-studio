@@ -131,40 +131,48 @@ public final class StudioHomeView extends LinearLayout {
         searchWrap.setOrientation(HORIZONTAL);
         searchWrap.setGravity(Gravity.CENTER_VERTICAL);
         searchWrap.setBackground(theme.surfaceDrawable(theme.bgSurfaceAlt, 28f, 0, 0f));
-        searchWrap.setPadding(theme.dp(14), theme.dp(4), theme.dp(6), theme.dp(4));
+        searchWrap.setMinimumHeight(theme.dp(48));
+        searchWrap.setPadding(theme.dp(16), theme.dp(4), theme.dp(8), theme.dp(4));
 
-        ImageView searchIv = theme.makeIcon(ctx, "search", 18, theme.textSecondary, "S");
-        LayoutParams sivLp = new LayoutParams(theme.dp(18), theme.dp(18));
-        sivLp.rightMargin = theme.dp(6);
+        ImageView searchIv = theme.makeIcon(ctx, "search", 19, theme.textSecondary, "S");
+        LayoutParams sivLp = new LayoutParams(theme.dp(19), theme.dp(19));
+        sivLp.rightMargin = theme.dp(8);
         searchWrap.addView(searchIv, sivLp);
 
         searchBox = new EditText(ctx);
         searchBox.setHint("Search layouts...");
         searchBox.setSingleLine(true);
-        searchBox.setTextSize(13.5f);
+        searchBox.setTextSize(14f);
+        searchBox.setTypeface(StudioUiTheme.expressiveTypeface(400));
         searchBox.setTextColor(theme.textPrimary);
         searchBox.setHintTextColor(theme.textSecondary);
         searchBox.setBackground(null);
-        searchBox.setPadding(0, theme.dp(5), 0, theme.dp(5));
+        searchBox.setPadding(0, theme.dp(8), 0, theme.dp(8));
         searchWrap.addView(searchBox, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        clearSearchBtn = theme.iconButton(ctx, "close", "X", 24, 0, theme.textSecondary, 0, new OnClickListener() {
+        clearSearchBtn = theme.iconButton(ctx, "close", "X", 28, 0, theme.textSecondary, 0, new OnClickListener() {
             @Override public void onClick(View v) { searchBox.setText(""); }
         });
         clearSearchBtn.setVisibility(GONE);
         searchWrap.addView(clearSearchBtn);
 
         LayoutParams swLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        swLp.rightMargin = theme.dp(8);
+        swLp.rightMargin = theme.dp(10);
         toolRow.addView(searchWrap, swLp);
 
         TextView newBtn = theme.actionChip(ctx, "add", "New", true, new OnClickListener() {
             @Override public void onClick(View v) { showCreateOrImportMenu(); }
         });
-        newBtn.setPadding(theme.dp(14), theme.dp(9), theme.dp(16), theme.dp(9));
+        newBtn.setBackground(theme.pillSurface(theme.accent, theme.bgKeySelected, 0, 0f));
+        newBtn.setTextColor(theme.onAccent);
+        newBtn.setElevation(theme.dp(3));
+        newBtn.setMinimumHeight(theme.dp(48));
+        newBtn.setPadding(theme.dp(18), theme.dp(10), theme.dp(20), theme.dp(10));
+        StudioUiTheme.applyLabel(newBtn, 13.5f, true);
+        StudioUiTheme.applyExpressivePress(newBtn);
         toolRow.addView(newBtn);
         LayoutParams trlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        trlp.bottomMargin = theme.dp(8);
+        trlp.bottomMargin = theme.dp(10);
         layoutsSection.addView(toolRow, trlp);
 
         filterBar = new LinearLayout(ctx);
@@ -252,9 +260,10 @@ public final class StudioHomeView extends LinearLayout {
             String preview = !StudioKeyboardController.getLastError().isEmpty()
                 ? StudioKeyboardController.getLastError()
                 : StudioSubtypeMux.getLastError();
-            LinearLayout errCard = theme.card(ctx, 12);
-            errCard.setBackground(theme.roundRect(theme.warnBg, 12f, theme.border, 0.8f));
-            errCard.addView(theme.label(ctx, "Recent runtime error: " + preview, 12f, true, theme.warnText));
+            LinearLayout errCard = theme.card(ctx, 16);
+            errCard.setBackground(theme.roundRect(theme.warnBg, 24f, 0, 0f));
+            errCard.setElevation(theme.dp(1.5f));
+            errCard.addView(theme.label(ctx, "Recent runtime error: " + preview, 12.5f, true, theme.warnText));
             Button detailsBtn = theme.button(ctx, "View Diagnostics", false);
             detailsBtn.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
@@ -277,8 +286,9 @@ public final class StudioHomeView extends LinearLayout {
             return;
         }
 
-        LinearLayout card = theme.card(ctx, 12);
-        card.setBackground(theme.roundRect(theme.warnBg, 12f, theme.border, 0.8f));
+        LinearLayout card = theme.card(ctx, 16);
+        card.setBackground(theme.roundRect(theme.warnBg, 24f, 0, 0f));
+        card.setElevation(theme.dp(1.5f));
         card.addView(theme.label(
             ctx,
             !isEnabled ? "Enable this Gboard APK in System Settings to use custom layouts." : "Select this Gboard APK as your active keyboard.",
@@ -310,17 +320,49 @@ public final class StudioHomeView extends LinearLayout {
         Context ctx = getContext();
         homeTabBar.removeAllViews();
         int ruleCount = currentIndex != null ? currentIndex.autoRules.size() : 0;
-        LinearLayout track = theme.segmentedTrack(ctx);
+        LinearLayout track = new LinearLayout(ctx);
+        track.setOrientation(HORIZONTAL);
+        track.setGravity(Gravity.CENTER_VERTICAL);
         String[] labels = {
             "Layouts (" + allLayouts.size() + ")",
             "Auto-Rules" + (ruleCount > 0 ? " (" + ruleCount + ")" : "")
         };
+        String[] icons = {"keyboard", "tune"};
         for (int i = 0; i < labels.length; i++) {
             final int ti = i;
-            TextView tab = theme.segmentedTab(ctx, i == 0 ? "keyboard" : "tune", labels[i], homeTab == i, new OnClickListener() {
+            boolean active = homeTab == i;
+            TextView tab = new TextView(ctx);
+            tab.setText(labels[i]);
+            tab.setSingleLine(true);
+            tab.setEllipsize(TextUtils.TruncateAt.END);
+            StudioUiTheme.applyLabel(tab, 13f, active);
+            int fg = active ? theme.accentTonalText : theme.textSecondary;
+            tab.setTextColor(fg);
+            tab.setGravity(Gravity.CENTER);
+            tab.setBackground(theme.connectedShape(
+                active ? theme.accentTonalBg : theme.bgSurfaceAlt,
+                theme.bgKeySelected,
+                i == 0,
+                i == labels.length - 1,
+                0,
+                0f
+            ));
+            Drawable d = theme.nativeIcon(ctx, icons[i], fg);
+            if (d != null) {
+                int s = theme.dp(16);
+                d.setBounds(0, 0, s, s);
+                tab.setCompoundDrawablesRelative(d, null, null, null);
+                tab.setCompoundDrawablePadding(theme.dp(6));
+            }
+            tab.setPadding(theme.dp(14), theme.dp(11), theme.dp(14), theme.dp(11));
+            tab.setMinimumHeight(theme.dp(44));
+            StudioUiTheme.applyExpressivePress(tab);
+            tab.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) {
-                    homeTab = ti;
-                    refresh(allLayouts, currentIndex);
+                    if (homeTab != ti) {
+                        homeTab = ti;
+                        refresh(allLayouts, currentIndex);
+                    }
                 }
             });
             LayoutParams lp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -430,24 +472,30 @@ public final class StudioHomeView extends LinearLayout {
         }
 
         if (filtered.isEmpty()) {
-            LinearLayout empty = theme.card(ctx, 22);
+            LinearLayout empty = theme.card(ctx, 26);
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
-            View badgeIcon = theme.iconButton(ctx, "keyboard", "KB", 44, theme.accentTonalBg, theme.accentTonalText, 0, null);
-            LayoutParams eIlp = new LayoutParams(theme.dp(44), theme.dp(44));
-            eIlp.bottomMargin = theme.dp(8);
+            View badgeIcon = theme.iconButton(ctx, "keyboard", "KB", 40, theme.accentTonalBg, theme.accentTonalText, 0, null);
+            LayoutParams eIlp = new LayoutParams(theme.dp(40), theme.dp(40));
+            eIlp.bottomMargin = theme.dp(12);
             empty.addView(badgeIcon, eIlp);
-            TextView eTitle = theme.label(ctx, "No matching layouts", 15f, true, theme.textPrimary);
+            TextView eTitle = new TextView(ctx);
+            eTitle.setText("No matching layouts");
+            eTitle.setTextColor(theme.textPrimary);
+            StudioUiTheme.applyHeadline(eTitle, 16.5f);
             eTitle.setGravity(Gravity.CENTER);
             empty.addView(eTitle);
             TextView eSub = theme.label(ctx, "Create from templates or clone any stock Gboard keyboard.", 12.5f, false, theme.textSecondary);
             eSub.setGravity(Gravity.CENTER);
             LayoutParams sLp = new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            sLp.topMargin = theme.dp(4);
-            sLp.bottomMargin = theme.dp(12);
+            sLp.topMargin = theme.dp(5);
+            sLp.bottomMargin = theme.dp(16);
             empty.addView(eSub, sLp);
-            empty.addView(theme.actionChip(ctx, "add", "Create or Import", true, new OnClickListener() {
+            TextView cta = theme.actionChip(ctx, "add", "Create or Import", true, new OnClickListener() {
                 @Override public void onClick(View v) { showCreateOrImportMenu(); }
-            }));
+            });
+            cta.setElevation(theme.dp(2.5f));
+            cta.setPadding(theme.dp(18), theme.dp(11), theme.dp(20), theme.dp(11));
+            empty.addView(cta);
             listContainer.addView(empty);
             return;
         }
@@ -542,21 +590,36 @@ public final class StudioHomeView extends LinearLayout {
         }
 
         boolean hasActive = activeMemberName != null;
-        LinearLayout header = theme.card(ctx, 13);
+        LinearLayout header = theme.card(ctx, 15);
         header.setBackground(theme.pressableRect(
             theme.bgSurfaceAlt,
             theme.bgKeySelected,
-            16f,
-            (hasActive && !isExpanded) ? theme.accent : theme.border,
-            (hasActive && !isExpanded) ? 1.4f : 0.8f
+            24f,
+            (hasActive && !isExpanded) ? theme.accent : 0,
+            (hasActive && !isExpanded) ? 2f : 0f
         ));
+        header.setElevation(theme.dp((hasActive && !isExpanded) ? 2.5f : 1.5f));
         LayoutParams hlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.bottomMargin = theme.dp(isExpanded ? 6 : 10);
+        hlp.bottomMargin = theme.dp(isExpanded ? 8 : 12);
         header.setLayoutParams(hlp);
 
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
+
+        View groupBadge = theme.iconButton(
+            ctx,
+            "keyboard",
+            "G",
+            40,
+            hasActive ? theme.accentTonalBg : theme.bgSurface,
+            hasActive ? theme.accentTonalText : theme.textSecondary,
+            0,
+            null
+        );
+        LayoutParams gblp = new LayoutParams(theme.dp(40), theme.dp(40));
+        gblp.rightMargin = theme.dp(12);
+        row.addView(groupBadge, gblp);
 
         LinearLayout textCol = new LinearLayout(ctx);
         textCol.setOrientation(VERTICAL);
@@ -565,7 +628,10 @@ public final class StudioHomeView extends LinearLayout {
         titleRow.setOrientation(HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView titleTv = theme.label(ctx, formatGroupTitle(groupKey, members), 15f, true, theme.textPrimary);
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(formatGroupTitle(groupKey, members));
+        titleTv.setTextColor(theme.textPrimary);
+        StudioUiTheme.applyTitle(titleTv, 15.5f);
         titleTv.setMaxLines(1);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(titleTv, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -620,12 +686,13 @@ public final class StudioHomeView extends LinearLayout {
 
         ImageView chevron = theme.makeIcon(
             ctx,
-            isExpanded ? "expand_less" : "expand_more",
-            20,
+            "expand_more",
+            22,
             theme.textSecondary,
-            isExpanded ? "-" : "+"
+            "v"
         );
-        LayoutParams chlp = new LayoutParams(theme.dp(22), theme.dp(22));
+        chevron.setRotation(isExpanded ? 180f : 0f);
+        LayoutParams chlp = new LayoutParams(theme.dp(24), theme.dp(24));
         chlp.leftMargin = theme.dp(8);
         row.addView(chevron, chlp);
         header.addView(row);
@@ -647,19 +714,20 @@ public final class StudioHomeView extends LinearLayout {
         final boolean isEnabled = currentIndex != null && currentIndex.enabledIds.contains(spec.studioId);
         final boolean isPinned = currentIndex != null && currentIndex.pinnedIds.contains(spec.studioId);
 
-        LinearLayout card = theme.card(ctx, 13);
+        LinearLayout card = theme.card(ctx, 15);
         card.setBackground(theme.pressableRect(
             theme.bgSurface,
             theme.bgKeySelected,
-            16f,
-            isActive ? theme.accent : theme.border,
-            isActive ? 1.5f : 0.7f
+            24f,
+            isActive ? theme.accent : 0,
+            isActive ? 2f : 0f
         ));
+        card.setElevation(theme.dp(isActive ? 2.5f : 1.5f));
         card.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { listener.onEditLayout(spec); }
         });
         LayoutParams clp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = theme.dp(bottomMarginDp);
+        clp.bottomMargin = theme.dp(bottomMarginDp + (bottomMarginDp > 0 ? 2 : 0));
         card.setLayoutParams(clp);
 
         // Top Row: Name + Status Pill + Pin + More
@@ -670,7 +738,10 @@ public final class StudioHomeView extends LinearLayout {
         LinearLayout nameCol = new LinearLayout(ctx);
         nameCol.setOrientation(VERTICAL);
         String title = (spec.displayName != null && !spec.displayName.isEmpty()) ? spec.displayName : safeStr(spec.variant);
-        TextView titleTv = theme.label(ctx, title, 15.5f, true, theme.textPrimary);
+        TextView titleTv = new TextView(ctx);
+        titleTv.setText(title);
+        titleTv.setTextColor(theme.textPrimary);
+        StudioUiTheme.applyTitle(titleTv, 16f);
         titleTv.setMaxLines(1);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         nameCol.addView(titleTv);
@@ -708,7 +779,14 @@ public final class StudioHomeView extends LinearLayout {
                 isEnabled ? theme.accentTonalBg : theme.bgSurfaceAlt,
                 isEnabled ? theme.accentTonalText : theme.textSecondary
             );
-            barPill.setPadding(theme.dp(8), theme.dp(4), theme.dp(8), theme.dp(4));
+            barPill.setBackground(theme.pillSurface(
+                isEnabled ? theme.accentTonalBg : theme.bgSurfaceAlt,
+                theme.bgKeySelected,
+                0,
+                0f
+            ));
+            barPill.setPadding(theme.dp(10), theme.dp(5), theme.dp(10), theme.dp(5));
+            StudioUiTheme.applyExpressivePress(barPill);
             barPill.setOnClickListener(new OnClickListener() {
                 @Override public void onClick(View v) { listener.onToggleActivated(spec); }
             });
@@ -721,10 +799,10 @@ public final class StudioHomeView extends LinearLayout {
             ctx,
             isPinned ? "unpin" : "pin",
             isPinned ? "*" : "o",
-            30,
+            32,
             isPinned ? theme.warnBg : theme.bgSurfaceAlt,
             isPinned ? theme.warnText : theme.textSecondary,
-            theme.border,
+            0,
             new OnClickListener() {
                 @Override public void onClick(View v) { listener.onTogglePin(spec); }
             }
@@ -733,7 +811,7 @@ public final class StudioHomeView extends LinearLayout {
         ilp.leftMargin = theme.dp(2);
         top.addView(pinBtn, ilp);
 
-        final View moreBtn = theme.iconButton(ctx, "more", "...", 30, theme.bgSurfaceAlt, theme.textPrimary, theme.border, new OnClickListener() {
+        final View moreBtn = theme.iconButton(ctx, "more", "...", 32, theme.bgSurfaceAlt, theme.textPrimary, 0, new OnClickListener() {
             @Override public void onClick(View v) { showCardMenu(v, spec, isActive, isEnabled); }
         });
         top.addView(moreBtn, ilp);
@@ -742,21 +820,25 @@ public final class StudioHomeView extends LinearLayout {
         // Compact legible keyboard silhouette preview inside card
         LinearLayout miniPrev = theme.buildMiniKeyboardPreview(ctx, spec);
         LayoutParams mplp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mplp.topMargin = theme.dp(8);
+        mplp.topMargin = theme.dp(10);
         card.addView(miniPrev, mplp);
 
-        // Bottom Uniform 2-Button Action Row: Primary Edit + Test Live / Use Now
+        // Bottom Uniform 2-Button Full-Pill Action Row: Filled Edit + Tonal Test / Use Now
         LinearLayout btns = new LinearLayout(ctx);
         btns.setOrientation(HORIZONTAL);
         LayoutParams blp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = theme.dp(9);
+        blp.topMargin = theme.dp(11);
 
         TextView editBtn = theme.actionChip(ctx, "edit", "Edit", true, new OnClickListener() {
             @Override public void onClick(View v) { listener.onEditLayout(spec); }
         });
-        editBtn.setPadding(theme.dp(12), theme.dp(8), theme.dp(12), theme.dp(8));
+        editBtn.setBackground(theme.pillSurface(theme.accent, theme.bgKeySelected, 0, 0f));
+        editBtn.setTextColor(theme.onAccent);
+        editBtn.setMinimumHeight(theme.dp(42));
+        editBtn.setPadding(theme.dp(14), theme.dp(9), theme.dp(14), theme.dp(9));
+        StudioUiTheme.applyLabel(editBtn, 13f, true);
         LayoutParams ebLp = new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        ebLp.rightMargin = theme.dp(6);
+        ebLp.rightMargin = theme.dp(8);
         btns.addView(editBtn, ebLp);
 
         TextView secBtn = theme.actionChip(
@@ -771,8 +853,19 @@ public final class StudioHomeView extends LinearLayout {
                 }
             }
         );
-        secBtn.setPadding(theme.dp(10), theme.dp(8), theme.dp(10), theme.dp(8));
-        btns.addView(secBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.85f));
+        Drawable secIcon = theme.nativeIcon(ctx, isActive ? "keyboard" : "check", theme.accentTonalText);
+        if (secIcon != null) {
+            int s = theme.dp(16);
+            secIcon.setBounds(0, 0, s, s);
+            secBtn.setCompoundDrawablesRelative(secIcon, null, null, null);
+            secBtn.setCompoundDrawablePadding(theme.dp(5));
+        }
+        secBtn.setBackground(theme.pillSurface(theme.accentTonalBg, theme.bgKeySelected, 0, 0f));
+        secBtn.setTextColor(theme.accentTonalText);
+        secBtn.setMinimumHeight(theme.dp(42));
+        secBtn.setPadding(theme.dp(14), theme.dp(9), theme.dp(14), theme.dp(9));
+        StudioUiTheme.applyLabel(secBtn, 13f, true);
+        btns.addView(secBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f));
 
         card.addView(btns, blp);
         return card;
@@ -821,12 +914,16 @@ public final class StudioHomeView extends LinearLayout {
         if (currentIndex == null) return;
 
         // App / Field Auto-Switch Rules Card
-        LinearLayout ruleCard = theme.card(ctx, 14);
+        LinearLayout ruleCard = theme.card(ctx, 16);
         LayoutParams rclp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
         LinearLayout hdr = new LinearLayout(ctx);
         hdr.setOrientation(HORIZONTAL);
         hdr.setGravity(Gravity.CENTER_VERTICAL);
+        View ruleBadge = theme.iconButton(ctx, "tune", "R", 40, theme.accentTonalBg, theme.accentTonalText, 0, null);
+        LayoutParams rblp = new LayoutParams(theme.dp(40), theme.dp(40));
+        rblp.rightMargin = theme.dp(10);
+        hdr.addView(ruleBadge, rblp);
         TextView rt = theme.sectionTitle(ctx, "App & Input Auto-Switch Rules");
         rt.setLayoutParams(new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         hdr.addView(rt);
@@ -836,11 +933,14 @@ public final class StudioHomeView extends LinearLayout {
         hdr.addView(addRuleBtn);
         ruleCard.addView(hdr);
 
-        ruleCard.addView(theme.label(ctx, "Automatically switches layout for matching apps (pkg:) or input types (password, email, uri, number, phone, multiline).", 12f, false, theme.textSecondary));
+        TextView rdesc = theme.label(ctx, "Automatically switches layout for matching apps (pkg:) or input types (password, email, uri, number, phone, multiline).", 12f, false, theme.textSecondary);
+        LayoutParams rdlp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rdlp.topMargin = theme.dp(6);
+        ruleCard.addView(rdesc, rdlp);
 
         if (currentIndex.autoRules.isEmpty()) {
             TextView none = theme.label(ctx, "No auto-switch rules configured yet.", 12.5f, false, theme.textSecondary);
-            none.setPadding(0, theme.dp(10), 0, theme.dp(4));
+            none.setPadding(0, theme.dp(12), 0, theme.dp(4));
             ruleCard.addView(none);
         } else {
             for (final Map.Entry<String, String> en : currentIndex.autoRules.entrySet()) {
@@ -849,10 +949,10 @@ public final class StudioHomeView extends LinearLayout {
                 LinearLayout rrow = new LinearLayout(ctx);
                 rrow.setOrientation(HORIZONTAL);
                 rrow.setGravity(Gravity.CENTER_VERTICAL);
-                rrow.setBackground(theme.roundRect(theme.bgPage, 10f, theme.border, 0.7f));
-                rrow.setPadding(theme.dp(10), theme.dp(7), theme.dp(8), theme.dp(7));
+                rrow.setBackground(theme.roundRect(theme.bgSurfaceAlt, 18f, 0, 0f));
+                rrow.setPadding(theme.dp(14), theme.dp(10), theme.dp(10), theme.dp(10));
                 LayoutParams rrp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rrp.topMargin = theme.dp(6);
+                rrp.topMargin = theme.dp(8);
 
                 LinearLayout col = new LinearLayout(ctx);
                 col.setOrientation(VERTICAL);

@@ -1032,15 +1032,20 @@ public final class StockLayoutImporter {
         String visLbl = (visLbls != null && visLbls.length > 0 && visLbls[0] != null) ? visLbls[0] : "";
         String rawChVal = (pressData != null && !pressData.isEmpty()) ? pressData : visLbl;
 
-        // Icon-only command keys (e.g. Japanese 12-key SWITCH_KEYBOARD data="alphabet" icon=@0x7f080594)
+        // Icon-only command keys (e.g. Japanese 12-key SWITCH_KEYBOARD data="alphabet" icon from SoftKeyDef or runtime tokens)
         // must preserve their icon and action data instead of rendering raw action data as overflowing label text.
         boolean isCommandKc = pressKc != 0 && pressKc != -10009 && pressKc != -10043;
         if (visLbl.isEmpty() && (isCommandKc || rawChVal.isEmpty() || rawChVal.length() > 3)) {
             int[] cmdIcons = GboardBridge.getSoftKeyIconIds(baseSk);
-            if (cmdIcons != null && cmdIcons.length > 0 && cmdIcons[0] != 0) {
+            int cmdIconId = (cmdIcons != null && cmdIcons.length > 0) ? cmdIcons[0] : 0;
+            if (cmdIconId == 0 && isCommandKc && "alphabet".equals(pressData)
+                && tokens != null && tokens.jaAlphabetIconId != 0) {
+                cmdIconId = tokens.jaAlphabetIconId;
+            }
+            if (cmdIconId != 0) {
                 key.charVal = "";
                 key.label = null;
-                key.icon = "@0x" + Integer.toHexString(cmdIcons[0]);
+                key.icon = "@0x" + Integer.toHexString(cmdIconId);
                 if (pressData != null && !pressData.isEmpty()) {
                     key.data = pressData;
                 }

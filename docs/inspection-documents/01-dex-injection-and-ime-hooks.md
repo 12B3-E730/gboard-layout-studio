@@ -81,3 +81,21 @@ Inspection of `classes.dex` (`Ladwv`, `Laemf`, `Laemn`) confirmed:
 - `Laemn.a(...)` first tries Hilt's `Laemf` (`HiltKeyboardFactory`).
 - When `Laemf` returns `null`, `Laemn.a` falls back to `context.getClassLoader()` and reflectively invokes the 5-arg constructor `(Context, Laemr, KeyboardDef, ImeDef, Lafuk)` on `KeyboardDef.f`.
 - Therefore custom subclasses must live in `classes5.dex` with public 5-arg constructors matching that exact signature.
+
+## 4. Version-Agnostic Symbol Resolution & DEX Remapping
+
+To patch newer Gboard versions without editing Smali or hardcoding obfuscated target names, `glt.py` now runs a pure-`dexlib2` resolution and remapping pipeline before injecting `classes5.dex` and `classes6.dex`:
+
+1. **[ResolveGboardSymbols.java](../../dex/ResolveGboardSymbols.java)** (`--out <symbols.map> [--check] <in_dex...>`):
+   - Resolves all canonical `18.6.3` baseline symbols purely by structural markers (zero hardcoded target obfuscated names) across all input DEXes.
+   - Emits TSV records: `C` (class descriptors), `F` (fields), `FF` (flattened inner-class fields, e.g., `SoftKeyDef$Compose` flattened onto `SoftKeyDef` in `18.8.4+`), `M` (methods), `R` (5 Smali resource-ID literals), and `S` (3 reflective field-name strings).
+   - Verified results: `18.6.3` matches `307/307` as an identity map (`0` warnings); `18.8.4` (`base_apks_new.apks`) matches `305/307` with `2` informational `WARN`s (`C:SoftKeyDef$Compose;` and `F:SoftKeyDef->f`) and `5` `FF` rewrite rules.
+2. **[RemapDex.java](../../dex/RemapDex.java)**:
+   - Rewrites a staging copy of `dex/studio.dex` (and `dynamic.dex`) using `DexBuilder` + `MutableMethodImplementation` (avoiding R8-stripped `dexlib2.rewriter.*` and `DexPool` classes in Termux `apktool.jar`).
+   - Handles cyclic descriptor swaps, array descriptors, inherited field/method overrides, `Signature` annotations, `R` literal rewrites, `getDeclaredField`-scoped `S` register-alias string rewrites, and `FF` flattened-field rewrites (`iget-object` → `move-object`, nested `iget*` → outer `iget*`).
+   - Preserves source `dex/studio.dex` untouched, keeps the DEX format version intact, and checks Adler-32/SHA-1/class count with zero dangling baseline refs.
+3. **[PatchImeHooks.java](../../dex/PatchImeHooks.java)** (`--symbols <symbols.map>`):
+   - Cross-checks structurally discovered `ImeDefCache`, `InputMethodEntryManager`, `Context` field, `initialized` field, and `JapanesePrimeKeyboard` lifecycle methods against `symbols.map` in both patch and `--check` modes.
+   - On `18.8.4`, `classes6.dex` patches `Laevg;` (`ImeDefCache`), `Laexy;` (`InputMethodEntryManager`), and un-finals `JapanesePrimeKeyboard`'s resolved lifecycle methods (`cK`, `e`, `ep`, `f`, `m`).
+4. **Runtime Token Discovery (`assets/gl_studio/runtime_tokens.json`)**:
+   - `glt.py` discovers target-APK resource IDs (`base_prime_xml_id`, `base_prime_xml_ref`, `popup_rect_attr_id`, `popup_bubble_attr_id`, `input_area_id`, `softkey_label_id`, `default_keytop_layout_id`, `ja_alphabet_icon_id`) and bundles them in `assets/gl_studio/runtime_tokens.json`, consumed by `StudioThemeTokens`, `StudioRuntimeCompiler`, `StudioSubtypeMux`, `StockLayoutImporter`, and `StudioGuideView`.

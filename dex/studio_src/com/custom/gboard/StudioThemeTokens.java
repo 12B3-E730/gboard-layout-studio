@@ -66,10 +66,23 @@ public final class StudioThemeTokens {
     public final int flickPopupLabelLayoutId;
     public final int flickPopupSlideUpLayoutId;
     public final JSONObject rawJson;
+    public String basePrimeXmlRef = "";
+    public int softkeyLabelViewId = 0;
+    public int popupRectAttrId = 0;
+    public int popupBubbleAttrId = 0;
+    public int defaultKeytopLayoutId = 0;
+    public int jaAlphabetIconId = 0;
     private WeakReference<Context> cachedThemedCtx;
 
-    private StudioThemeTokens(Context ctx, JSONObject json) {
+    private StudioThemeTokens(Context ctx, JSONObject json, JSONObject runtimeJson) {
         this.rawJson = json;
+        JSONObject runtime = runtimeJson != null ? runtimeJson : new JSONObject();
+        this.basePrimeXmlRef = runtime.optString("base_prime_xml_ref", "").trim();
+        this.softkeyLabelViewId = runtime.optInt("softkey_label_id", 0);
+        this.popupRectAttrId = runtime.optInt("popup_rect_attr_id", 0);
+        this.popupBubbleAttrId = runtime.optInt("popup_bubble_attr_id", 0);
+        this.defaultKeytopLayoutId = runtime.optInt("default_keytop_layout_id", 0);
+        this.jaAlphabetIconId = runtime.optInt("ja_alphabet_icon_id", 0);
         JSONArray kids = json.optJSONArray("key_id_names");
         if (kids != null && kids.length() > 0) {
             this.keyIds = new int[kids.length()];
@@ -82,7 +95,8 @@ public final class StudioThemeTokens {
                 this.keyIds[i] = resolveRes(ctx, "id", "gl_studio_key_" + i);
             }
         }
-        this.defaultBodyViewId = json.optInt("default_body_view_id", 0x7f0b0213);
+        int jsonDefaultBodyId = json.optInt("default_body_view_id", 0);
+        this.defaultBodyViewId = jsonDefaultBodyId != 0 ? jsonDefaultBodyId : 0x7f0b0213;
         this.viewAId = resolveRes(ctx, "id", json.optString("view_a_id", "@id/gl_studio_view_a"));
         this.viewBId = resolveRes(ctx, "id", json.optString("view_b_id", "@id/gl_studio_view_b"));
         this.bodyLayoutId = resolveRes(ctx, "layout", json.optString("body_layout", "@layout/gl_studio_body"));
@@ -98,7 +112,10 @@ public final class StudioThemeTokens {
                 if (rid != 0) roleKeyLayoutIds.put(r, rid);
             }
         }
-        this.inputAreaId = resolveRes(ctx, "id", json.optString("input_area_id", "@id/input_area"));
+        int rtInputAreaId = runtime.optInt("input_area_id", 0);
+        this.inputAreaId = rtInputAreaId != 0
+            ? rtInputAreaId
+            : resolveRes(ctx, "id", json.optString("input_area_id", "@id/input_area"));
         this.qwertyLabelLayoutId = resolveRes(ctx, "layout", json.optString("qwerty_label_layout", "@layout/gl_softkey_standard"));
         this.dynamicLabelLayoutId = resolveRes(ctx, "layout", json.optString("dynamic_label_layout", ""));
         this.funcLabelLayoutId = resolveRes(ctx, "layout", json.optString("func_label_layout", "@layout/gl_softkey_standard"));
@@ -117,7 +134,18 @@ public final class StudioThemeTokens {
         this.daynightThemeId = json.optInt("daynight_theme_id", 0);
         this.daynightThemeRef = json.optString("daynight_theme", "");
         this.basePrimeXml = json.optString("base_prime_xml", "");
-        this.basePrimeXmlId = !this.basePrimeXml.isEmpty() ? resolveRes(ctx, "xml", this.basePrimeXml) : 0;
+        String rtBasePrimeRef = this.basePrimeXmlRef;
+        if (this.basePrimeXmlRef.isEmpty()) {
+            this.basePrimeXmlRef = this.basePrimeXml;
+        }
+        int resolvedBasePrimeId = runtime.optInt("base_prime_xml_id", 0);
+        if (resolvedBasePrimeId == 0 && !rtBasePrimeRef.isEmpty()) {
+            resolvedBasePrimeId = resolveRes(ctx, "xml", rtBasePrimeRef);
+        }
+        if (resolvedBasePrimeId == 0 && !this.basePrimeXml.isEmpty()) {
+            resolvedBasePrimeId = resolveRes(ctx, "xml", this.basePrimeXml);
+        }
+        this.basePrimeXmlId = resolvedBasePrimeId;
         String jb = json.optString("ja_base_xml", "@xml/keyboard_studio_ja_base");
         this.jaBaseXml = jb;
         this.jaBaseXmlId = resolveRes(ctx, "xml", jb);
@@ -148,7 +176,12 @@ public final class StudioThemeTokens {
         if (delRef == null || delRef.isEmpty()) delRef = "@drawable/gl_ic_backspace";
         int dId = resolveDrawable(ctx, delRef);
         this.delIconId = dId != 0 ? dId : resolveRes(ctx, "drawable", "@drawable/gl_ic_backspace");
-        this.rectPopupLayoutId = resolveLayoutOrAttr(ctx, json.optString("rect_popup_layout", ""));
+        this.rectPopupLayoutId = resolveLayoutOrAttr(
+            ctx,
+            json.optString("rect_popup_layout", ""),
+            this.popupRectAttrId,
+            this.popupBubbleAttrId
+        );
     }
 
     private static int clampAlpha(int v) {
@@ -309,9 +342,17 @@ public final class StudioThemeTokens {
             synchronized (StudioThemeTokens.class) {
                 if (sInstance == null) {
                     if (ctx == null) return null;
-                    JSONObject obj = loadAssetJson(ctx, "gl_studio/theme_tokens.json");
                     Context appCtx = ctx.getApplicationContext();
-                    sInstance = new StudioThemeTokens(appCtx != null ? appCtx : ctx, obj);
+                    Context useCtx = appCtx != null ? appCtx : ctx;
+                    JSONObject obj = loadAssetJson(useCtx, "gl_studio/theme_tokens.json");
+                    JSONObject runtimeObj = null;
+                    try {
+                        runtimeObj = loadAssetJson(useCtx, "gl_studio/runtime_tokens.json");
+                    } catch (Throwable ignored) {}
+                    if (runtimeObj == null) {
+                        runtimeObj = new JSONObject();
+                    }
+                    sInstance = new StudioThemeTokens(useCtx, obj, runtimeObj);
                 }
             }
         }
@@ -367,7 +408,27 @@ public final class StudioThemeTokens {
     }
 
     public static int resolveLayoutOrAttr(Context ctx, String ref) {
+        StudioThemeTokens inst = sInstance;
+        return resolveLayoutOrAttr(
+            ctx,
+            ref,
+            inst != null ? inst.popupRectAttrId : 0,
+            inst != null ? inst.popupBubbleAttrId : 0
+        );
+    }
+
+    private static int resolveLayoutOrAttr(Context ctx, String ref, int preferredRectAttrId, int preferredBubbleAttrId) {
         if (ctx == null) return 0;
+        Resources res = ctx.getResources();
+        int[] preferred = new int[] { preferredRectAttrId, preferredBubbleAttrId };
+        for (int cand : preferred) {
+            if (cand == 0) continue;
+            try {
+                if ("attr".equals(res.getResourceTypeName(cand))) {
+                    return cand;
+                }
+            } catch (Throwable ignored) {}
+        }
         if (ref != null && !ref.trim().isEmpty()) {
             String trimmed = ref.trim();
             String defType = trimmed.startsWith("@attr/") ? "attr" : "layout";
@@ -379,7 +440,6 @@ public final class StudioThemeTokens {
             }
         }
         int[] candidates = new int[] { 0x7f04027c, 0x7f04027e };
-        Resources res = ctx.getResources();
         for (int cand : candidates) {
             try {
                 if ("attr".equals(res.getResourceTypeName(cand))) {

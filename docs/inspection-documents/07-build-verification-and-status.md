@@ -112,4 +112,31 @@ In this Gboard build, `KeyboardDefInfo.d` is `List<Lafud>` containing `KeyboardS
 - **Other `dumpState` notes**: Older `Dec 07` `AndroidRuntime` crashes (`KeyboardCanvasView.renderBoard`, `SoftKeyboardView.onLayout`) and expected `SecurityException`s from Google Play Services signature checks on a re-signed APK were unrelated to the `Dec 20` failure.
 
 ### E. Remaining Open / On-Device Items
-Install the rebuilt `gboard_patched_signed.apk` and confirm custom keyboards open, type, and reopen cleanly. If a Japanese 12-key keyboard is already saved in Studio, re-clone it from stock so its saved JSON picks up the fixed column weights from `StockLayoutImporter`. Remaining open/architectural items: `N01` (`CustomStudioNumberModePrimeKeyboard` overlay XML for muxed layouts), `R01` (hardcoded obfuscated symbols/IDs), `R03` (DEX stripping/mixed `035` vs `039` formats & hook cache key), `R06` (dual dynamic-key runtimes), and live on-device testing of Korean/Chinese/password-field paths (`res/b_o.xml`).
+Install the rebuilt `gboard_18_8_4_studio_signed.apk` (or preserved `gboard_patched_signed.apk` for `18.6.3`) and confirm custom keyboards open, type, and reopen cleanly. If a Japanese 12-key keyboard is already saved in Studio, re-clone it from stock so its saved JSON picks up the fixed column weights from `StockLayoutImporter`. Remaining open/architectural items: `N01` (`CustomStudioNumberModePrimeKeyboard` overlay XML for muxed layouts), `R03` (DEX stripping/mixed `035` vs `039` formats & hook cache key), `R06` (dual dynamic-key runtimes), and live on-device testing of Korean/Chinese/password-field paths (`res/b_o.xml`). (`R01` hardcoded obfuscated symbols/IDs is resolved by `ResolveGboardSymbols.java` + `RemapDex.java` + `runtime_tokens.json`.)
+
+## 3. Latest Build Verification (`18.8.4` + Material 3 Expressive + Material You)
+
+Built from `base_apks_new.apks` (Gboard `18.8.4.1022711984-beta-arm64-v8a`) with the version-agnostic pipeline and updated Studio UI:
+
+| Artifact | Size (bytes) | Status |
+| --- | ---: | --- |
+| `gboard_18_8_4_studio_signed.apk` | 95,275,578 | Signed (APK Signature Scheme v3, 1 signer) |
+| `gboard_patched_signed.apk` (`18.6.3`) | 93,978,072 | Preserved untouched |
+| `dex/studio.dex` | 776,708 | Rebuilt from 25 Java + 4 Smali files |
+| `dex/ResolveGboardSymbols.java` | 180,965 | Structural resolver (`305` matched / `2` warn / `0` missing on `18.8.4`; `307/307` on `18.6.3`) |
+| `dex/RemapDex.java` | 81,363 | Pure-`dexlib2` DEX remapper (`FF` flattened fields, `R` literals, `S` reflective strings) |
+| `dex/PatchImeHooks.java` | 49,810 | Supports `--symbols <symbols.map>` in patch and `--check` modes |
+| `glt.py` | 798,856 | Emits `assets/gl_studio/runtime_tokens.json`, integrates resolver + remapper |
+
+### Observed Checks (`gboard_18_8_4_studio_signed.apk`)
+- `python3 -m unittest discover -s tests -v`: `15` tests passed (`OK` in `21.997s`, including 14 Python tests + 19 JVM assertions).
+- `python3 glt.py patch base_apks_new.apks --check`: exit `0` (`305` matched, `2` informational `WARN`, `0` missing/ambiguous, all hooks `MATCHED`).
+- All 6 DEX entries stored uncompressed (`comp=0`) with valid magic, header file size, Adler-32 checksum, and SHA-1:
+  - `classes.dex` (`8,139,496` B, `dex\n035`, `12,686` class_defs)
+  - `classes2.dex` (`7,678,180` B, `dex\n035`, `14,226` class_defs)
+  - `classes3.dex` (`6,963,456` B, `dex\n035`, `14,756` class_defs)
+  - `classes4.dex` (`674,876` B, `dex\n035`, `794` class_defs)
+  - `classes5.dex` (`776,424` B, `dex\n039`, `631` class_defs; Material You `system_primary_` / `system_accent1_200` / `system_surface_container_low_` strings present, `0` dangling `18.6.3` / `SoftKeyDef$Compose` refs)
+  - `classes6.dex` (`57,892` B, `dex\n035`, `3` class_defs: `Laevg;`, `Laexy;`, `JapanesePrimeKeyboard`)
+- `assets/gl_studio/runtime_tokens.json` resolved all 8 `18.8.4` IDs (`base_prime_xml_id=0x7f170498`, `popup_rect_attr_id=0x7f04027c`, `popup_bubble_attr_id=0x7f04027e`, `input_area_id=0x7f0b03f7`, `softkey_label_id=0x7f0b05e9`, `default_keytop_layout_id=0x7f0e0763`, `ja_alphabet_icon_id=0x7f080594`).
+- `apksigner verify --verbose gboard_18_8_4_studio_signed.apk`: `Verifies`, APK Signature Scheme v3 = `true`, `Number of signers: 1`.

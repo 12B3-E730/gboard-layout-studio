@@ -12857,12 +12857,23 @@ class GboardPatcher:
                 prio = 0 if (bp == "true" and mipr == "5") else (1 if bp == "true" else 2)
                 lrid = reader.zip_path_to_rid.get(lp, 0)
                 rect_cands.append((prio, lp, lrid))
+        popup_rect_attr_id = 0
+        popup_bubble_attr_id = 0
         if rect_cands:
             rect_cands.sort()
-            for _pr, lp, lrid in rect_cands:
+            for pr, lp, lrid in rect_cands:
                 if lrid and lrid in layout_rid_to_attr:
-                    rect_popup_ref = layout_rid_to_attr[lrid]
-                    break
+                    aref = layout_rid_to_attr[lrid]
+                    arid = reader._parse_res_id_token(aref) or 0
+                    if not rect_popup_ref:
+                        rect_popup_ref = aref
+                    if arid > 0:
+                        if pr == 2 and not popup_rect_attr_id:
+                            popup_rect_attr_id = arid
+                        elif pr in (0, 1) and not popup_bubble_attr_id:
+                            popup_bubble_attr_id = arid
+            if not popup_rect_attr_id and rect_popup_ref:
+                popup_rect_attr_id = reader._parse_res_id_token(rect_popup_ref) or 0
             if not rect_popup_ref:
                 rect_popup_ref = reader.target_to_canonical_ref(rect_cands[0][1])
 
@@ -12873,6 +12884,8 @@ class GboardPatcher:
             "a11y_ref": a11y_ref,
             "en_ime_paths": [p for p, _ in en_ime_entries],
             "rect_popup_ref": rect_popup_ref,
+            "popup_rect_attr_id": popup_rect_attr_id,
+            "popup_bubble_attr_id": popup_bubble_attr_id,
         }
 
     def _discover_native_theme_tokens_fast(
@@ -13840,25 +13853,30 @@ class GboardPatcher:
         return None
 
     @staticmethod
-    def _build_studio_ime_hooks(
-        tool_root: Path,
+    def _compile_dex_tool(dex_dir: Path, tool_name: str, apktool_jar: Path) -> Path:
+        """Compiles dex/<tool_name>.java with UTF-8 encoding when missing or newer than .class."""
+        java_path = dex_dir / f"{tool_name}.java"
+        cls_path = dex_dir / f"{tool_name}.class"
+        if not java_path.is_file():
+            raise FileNotFoundError(f"Missing DEX tool source: {java_path}")
+        if (not cls_path.is_file()) or (java_path.stat().st_mtime > cls_path.stat().st_mtime):
+            subprocess.run(
+                [shutil.which("javac") or "javac", "-encoding", "UTF-8", "-cp", str(apktool_jar), str(java_path)],
+                check=True,
+            )
+        return cls_path
+
+    @staticmethod
+    def _collect_target_dex_blobs(
         modified_raw: Dict[str, Tuple[bytes, bool]],
         zip_entries: Dict[str, Tuple[memoryview, zipfile.ZipInfo, int]],
-    ) -> Optional[Tuple[Dict[str, Tuple[bytes, bool]], bytes, Set[str]]]:
-        """Builds hooks.dex for dynamic Studio IME subtype multiplexing & un-finaled Japanese/base hooks across DEXes."""
-        dex_dir = tool_root / "dex"
-        patch_java = dex_dir / "PatchImeHooks.java"
-        apktool_jar = GboardPatcher._find_apktool_jar()
-        if not (patch_java.is_file() and apktool_jar is not None):
-            return None
-
+    ) -> List[Tuple[str, bytes, bool]]:
+        """Collects stock APK classes*.dex entries (preferring patched bytes in modified_raw)."""
         dex_cands = sorted(
-            {fn for fn in zip_entries if re.fullmatch(r"classes\d*\.dex", fn)}
-            | {fn for fn in modified_raw if re.fullmatch(r"classes\d*\.dex", fn)},
+            (fn for fn in zip_entries if re.fullmatch(r"classes\d*\.dex", fn)),
             key=lambda n: (1 if n == "classes.dex" else int(n[7:-4])),
         )
         dex_blobs: List[Tuple[str, bytes, bool]] = []
-        hasher = hashlib.sha256()
         for fn in dex_cands:
             if fn in modified_raw:
                 rb, is_c = modified_raw[fn]
@@ -13867,17 +13885,189 @@ class GboardPatcher:
                 is_c = zi.compress_type == 8
                 rb = zlib.decompress(mv[dstart : dstart + zi.compress_size], -15) if is_c else bytes(mv[dstart : dstart + zi.compress_size])
             dex_blobs.append((fn, rb, is_c))
-            hasher.update(fn.encode("utf-8"))
-            hasher.update(hashlib.sha256(rb).digest())
-        if not dex_blobs:
-            return None
+        return dex_blobs
 
-        patch_cls = dex_dir / "PatchImeHooks.class"
-        if (not patch_cls.is_file()) or (patch_java.stat().st_mtime > patch_cls.stat().st_mtime):
-            subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(patch_java)], check=True)
+    @staticmethod
+    def _resolve_gboard_symbols(
+        tool_root: Path,
+        dex_blobs: Sequence[Tuple[Any, ...]],
+        apktool_jar: Path,
+        use_cache: bool = True,
+    ) -> Tuple[Optional[Path], str]:
+        """Resolves obfuscated Gboard symbols/resource IDs via dex/ResolveGboardSymbols.java."""
+        if not dex_blobs:
+            raise RuntimeError("No classes*.dex entries provided to ResolveGboardSymbols")
+        dex_dir = tool_root / "dex"
+        resolver_java = dex_dir / "ResolveGboardSymbols.java"
+        if not resolver_java.is_file():
+            raise RuntimeError(f"Missing required symbol resolver: {resolver_java}")
+        GboardPatcher._compile_dex_tool(dex_dir, "ResolveGboardSymbols", apktool_jar)
 
         cache_dir = dex_dir / ".hooks_cache"
-        cache_key = hasher.hexdigest()[:16] + "_" + hashlib.sha256(patch_java.read_bytes()).hexdigest()[:16]
+        c_map: Optional[Path] = None
+        if use_cache:
+            hasher = hashlib.sha256()
+            for item in dex_blobs:
+                fn, rb = item[0], item[1]
+                hasher.update(str(fn).encode("utf-8"))
+                hasher.update(hashlib.sha256(rb).digest())
+            cache_key = hasher.hexdigest()[:16] + "_" + hashlib.sha256(resolver_java.read_bytes()).hexdigest()[:16]
+            c_map = cache_dir / f"{cache_key}.symbols.map"
+            if c_map.is_file():
+                return c_map, c_map.read_text(encoding="utf-8")
+
+        with tempfile.TemporaryDirectory(prefix="gboard_syms_") as tmp:
+            tp = Path(tmp)
+            out_map = tp / "symbols.map"
+            in_paths: List[str] = []
+            for idx_d, item in enumerate(dex_blobs):
+                fn, rb = item[0], item[1]
+                ip = tp / f"{idx_d}_{fn}"
+                ip.write_bytes(rb)
+                in_paths.append(str(ip))
+            cmd = [
+                "java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}",
+                "ResolveGboardSymbols", "--out", str(out_map),
+            ]
+            if not use_cache:
+                cmd.append("--check")
+            cmd.extend(in_paths)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+            if res.returncode != 0 or not out_map.is_file():
+                raise RuntimeError(
+                    f"ResolveGboardSymbols failed (exit {res.returncode}):\n{(res.stdout or '').rstrip()}"
+                )
+            map_text = out_map.read_text(encoding="utf-8")
+
+        if use_cache and c_map is not None:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            c_map.write_text(map_text, encoding="utf-8")
+            return c_map, map_text
+        return None, map_text
+
+    @staticmethod
+    def _remap_dex_bytes(
+        tool_root: Path,
+        dex_bytes: bytes,
+        symbols_map_path: Path,
+        apktool_jar: Path,
+    ) -> bytes:
+        """Remaps DEX bytes in a temporary directory using dex/RemapDex.java without mutating source DEXes."""
+        dex_dir = tool_root / "dex"
+        remap_java = dex_dir / "RemapDex.java"
+        if not remap_java.is_file():
+            raise RuntimeError(f"Missing required DEX remapper: {remap_java}")
+        if not symbols_map_path.is_file():
+            raise RuntimeError(f"Missing symbols.map for RemapDex: {symbols_map_path}")
+        GboardPatcher._compile_dex_tool(dex_dir, "RemapDex", apktool_jar)
+
+        with tempfile.TemporaryDirectory(prefix="remap_dex_") as tmp:
+            tp = Path(tmp)
+            in_dex = tp / "in.dex"
+            out_dex = tp / "out.dex"
+            in_dex.write_bytes(dex_bytes)
+            res = subprocess.run(
+                [
+                    "java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}",
+                    "RemapDex", str(symbols_map_path), str(in_dex), str(out_dex),
+                ],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
+            )
+            if res.returncode != 0 or not out_dex.is_file() or out_dex.stat().st_size == 0:
+                raise RuntimeError(
+                    f"RemapDex failed (exit {res.returncode}):\n{(res.stdout or '').rstrip()}"
+                )
+            return out_dex.read_bytes()
+
+    @staticmethod
+    def _discover_ja_alphabet_icon_id_fast(reader: ApkResourceReader) -> int:
+        """Discovers optional Japanese 12-key alphabet icon drawable resource ID from stock XMLs."""
+        xml_targets = [
+            p for rid, p in reader.rid_to_zip_path.items()
+            if reader.rid_to_type.get(rid) == "xml" and p.endswith(".xml")
+        ]
+        fallback_rid = 0
+        for xp in xml_targets:
+            raw = reader._read_zip_bytes(xp)
+            has_godan = GboardPatcher._axml_raw_contains(raw, b"softkey_ja_godan")
+            has_sw_alpha = (
+                GboardPatcher._axml_raw_contains(raw, b"SWITCH_KEYBOARD")
+                and GboardPatcher._axml_raw_contains(raw, b"alphabet")
+            )
+            if not (has_godan or has_sw_alpha):
+                continue
+            xr = reader.parse_xml(xp)
+            if xr is None:
+                continue
+            for sk in xr.iter("softkey"):
+                key_ico = sk.get("key_icon") or ""
+                if (
+                    has_godan
+                    and key_ico
+                    and sk.get("press_data") == "a"
+                    and sk.get("press_keycode") == "A"
+                ):
+                    rid = reader._parse_res_id_token(key_ico) or 0
+                    if rid > 0:
+                        return rid
+                if has_sw_alpha and not fallback_rid:
+                    has_act = any(
+                        a.get("keycode") == "SWITCH_KEYBOARD" and a.get("data") == "alphabet"
+                        for a in sk.findall("action")
+                    )
+                    if has_act:
+                        ico_el = sk.find("icon")
+                        cand_ref = (ico_el.get("value") if ico_el is not None else "") or key_ico
+                        rid = reader._parse_res_id_token(cand_ref) or 0
+                        if rid > 0:
+                            fallback_rid = rid
+        return fallback_rid
+
+    @staticmethod
+    def _build_studio_ime_hooks(
+        tool_root: Path,
+        modified_raw: Dict[str, Tuple[bytes, bool]],
+        zip_entries: Dict[str, Tuple[memoryview, zipfile.ZipInfo, int]],
+        symbols_map_path: Optional[Path] = None,
+    ) -> Tuple[Dict[str, Tuple[bytes, bool]], bytes, Set[str], Path]:
+        """Builds hooks.dex for dynamic Studio IME subtype multiplexing & un-finaled Japanese/base hooks across DEXes."""
+        dex_dir = tool_root / "dex"
+        patch_java = dex_dir / "PatchImeHooks.java"
+        apktool_jar = GboardPatcher._find_apktool_jar()
+        if not patch_java.is_file():
+            raise RuntimeError(f"Missing required hook patcher: {patch_java}")
+        if apktool_jar is None:
+            raise RuntimeError("apktool.jar not found; required for ResolveGboardSymbols, PatchImeHooks, and RemapDex")
+
+        dex_blobs = GboardPatcher._collect_target_dex_blobs(modified_raw, zip_entries)
+        if not dex_blobs:
+            raise RuntimeError("No classes*.dex entries found in target APK")
+
+        if symbols_map_path is None:
+            symbols_map_path, symbols_map_text = GboardPatcher._resolve_gboard_symbols(
+                tool_root,
+                [(fn, rb) for fn, rb, _ in dex_blobs],
+                apktool_jar,
+                use_cache=True,
+            )
+            if symbols_map_path is None:
+                raise RuntimeError("ResolveGboardSymbols did not return a cached symbols.map path")
+        else:
+            symbols_map_text = symbols_map_path.read_text(encoding="utf-8")
+
+        hasher = hashlib.sha256()
+        for fn, rb, _ in dex_blobs:
+            hasher.update(fn.encode("utf-8"))
+            hasher.update(hashlib.sha256(rb).digest())
+
+        GboardPatcher._compile_dex_tool(dex_dir, "PatchImeHooks", apktool_jar)
+
+        cache_dir = dex_dir / ".hooks_cache"
+        cache_key = (
+            hasher.hexdigest()[:16]
+            + "_" + hashlib.sha256(patch_java.read_bytes()).hexdigest()[:16]
+            + "_" + hashlib.sha256(symbols_map_text.encode("utf-8")).hexdigest()[:16]
+        )
         c_hooks = cache_dir / f"{cache_key}.hooks.dex"
         c_meta = cache_dir / f"{cache_key}.dex_targets"
 
@@ -13899,11 +14089,16 @@ class GboardPatcher:
                     ip.write_bytes(rb)
                     in_paths.append(str(ip))
                 res = subprocess.run(
-                    ["java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}", "PatchImeHooks", str(out_p), *in_paths],
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
+                    [
+                        "java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}",
+                        "PatchImeHooks", "--symbols", str(symbols_map_path), str(out_p), *in_paths,
+                    ],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False,
                 )
+                if res.returncode != 0:
+                    raise RuntimeError(f"PatchImeHooks failed (exit {res.returncode}):\n{(res.stdout or '').rstrip()}")
                 meta_lines: List[str] = []
-                for line in res.stdout.splitlines():
+                for line in (res.stdout or "").splitlines():
                     if line.startswith("DEX_TARGET="):
                         spec = line.split("=", 1)[1].strip()
                         if ":" in spec:
@@ -13913,7 +14108,7 @@ class GboardPatcher:
                                 meta_lines.append(f"{idx_s.strip()}:{cls_d.strip()}")
                 all_found = {c for cs in by_idx_targets.values() for c in cs}
                 if len(all_found) < 2 or not out_p.is_file():
-                    raise RuntimeError(f"PatchImeHooks failed: {res.stdout}")
+                    raise RuntimeError(f"PatchImeHooks failed:\n{(res.stdout or '').rstrip()}")
                 hooks_bytes = out_p.read_bytes()
             cache_dir.mkdir(parents=True, exist_ok=True)
             c_hooks.write_bytes(hooks_bytes)
@@ -13925,19 +14120,19 @@ class GboardPatcher:
             if not tgts:
                 continue
             if idx_d >= len(dex_blobs):
-                return None
+                raise RuntimeError(f"PatchImeHooks target DEX index out of range: {idx_d}")
             fn, rb, is_c = dex_blobs[idx_d]
             stripped = GboardPatcher._strip_dex_classes_fast(rb, tgts)
             if stripped is rb:
-                return None
+                raise RuntimeError(f"Failed to strip hooked classes {sorted(tgts)} from {fn}")
             reloc_map[fn] = (stripped, is_c)
             all_targets.update(tgts)
         if not reloc_map:
-            return None
-        return reloc_map, hooks_bytes, all_targets
+            raise RuntimeError("PatchImeHooks produced no relocated DEX targets")
+        return reloc_map, hooks_bytes, all_targets, symbols_map_path
 
     def _check_apk_compatibility(apk_path: Path, tool_root: Path) -> int:
-        """Dry-runs signature-bypass scanning and PatchImeHooks --check without writing output."""
+        """Dry-runs signature-bypass, ResolveGboardSymbols, and PatchImeHooks --check without writing output or cache."""
         if not apk_path.is_file():
             print(f"✗ Target APK/APKS not found: {apk_path}")
             return 1
@@ -14003,17 +14198,20 @@ class GboardPatcher:
         )
 
         dex_dir = tool_root / "dex"
+        resolver_java = dex_dir / "ResolveGboardSymbols.java"
         patch_java = dex_dir / "PatchImeHooks.java"
-        patch_cls = dex_dir / "PatchImeHooks.class"
         apktool_jar = GboardPatcher._find_apktool_jar()
+        if not resolver_java.is_file():
+            print(f"HOOK_REPORT ResolveGboardSymbols MISSING missing {resolver_java}")
+            return 1
         if not patch_java.is_file():
             print(f"HOOK_REPORT PatchImeHooks MISSING missing {patch_java}")
             return 1
         if apktool_jar is None:
             print("HOOK_REPORT PatchImeHooks MISSING apktool.jar not found")
             return 1
-        if (not patch_cls.is_file()) or (patch_java.stat().st_mtime > patch_cls.stat().st_mtime):
-            subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(patch_java)], check=True)
+        GboardPatcher._compile_dex_tool(dex_dir, "ResolveGboardSymbols", apktool_jar)
+        GboardPatcher._compile_dex_tool(dex_dir, "PatchImeHooks", apktool_jar)
 
         with tempfile.TemporaryDirectory(prefix="ime_hooks_check_") as tmp:
             tp = Path(tmp)
@@ -14022,8 +14220,32 @@ class GboardPatcher:
                 ip = tp / f"{idx_d}_{fn}"
                 ip.write_bytes(rb)
                 in_paths.append(str(ip))
+
+            sym_map_path = tp / "symbols.map"
+            sym_res = subprocess.run(
+                [
+                    "java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}",
+                    "ResolveGboardSymbols", "--out", str(sym_map_path), "--check", *in_paths,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=False,
+            )
+            if sym_res.stdout:
+                print(sym_res.stdout.rstrip())
+            if sym_res.returncode != 0:
+                ok = False
+
+            hook_cmd = [
+                "java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}",
+                "PatchImeHooks", "--check",
+            ]
+            if sym_map_path.is_file() and sym_map_path.stat().st_size > 0:
+                hook_cmd.extend(["--symbols", str(sym_map_path)])
+            hook_cmd.extend(in_paths)
             res = subprocess.run(
-                ["java", "-cp", f"{dex_dir}{os.pathsep}{apktool_jar}", "PatchImeHooks", "--check", *in_paths],
+                hook_cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -14583,6 +14805,42 @@ class GboardPatcher:
         }
         modified_raw["assets/gl_studio/theme_tokens.json"] = (
             json.dumps(studio_tokens_json, indent=2, ensure_ascii=False).encode("utf-8"),
+            True,
+        )
+
+        runtime_tokens: Dict[str, Any] = {}
+        base_prime_ref_val = slots.get("base_prime_ref") or f"@xml/{base_prime_stem}"
+        base_prime_rid = reader._parse_res_id_token(base_prime_ref_val) or 0
+        if base_prime_rid > 0:
+            runtime_tokens["base_prime_xml_id"] = int(base_prime_rid)
+        if base_prime_ref_val:
+            runtime_tokens["base_prime_xml_ref"] = base_prime_ref_val
+
+        popup_rect_attr_id = int(slots.get("popup_rect_attr_id") or 0)
+        if popup_rect_attr_id > 0:
+            runtime_tokens["popup_rect_attr_id"] = popup_rect_attr_id
+        popup_bubble_attr_id = int(slots.get("popup_bubble_attr_id") or 0)
+        if popup_bubble_attr_id > 0:
+            runtime_tokens["popup_bubble_attr_id"] = popup_bubble_attr_id
+
+        input_area_rid = int(reader.name_to_rid.get(("id", "input_area"), 0) or 0)
+        if input_area_rid > 0:
+            runtime_tokens["input_area_id"] = input_area_rid
+
+        softkey_label_rid = int(reader._parse_res_id_token(tokens.get("qwerty_label_id") or "") or 0)
+        if softkey_label_rid > 0:
+            runtime_tokens["softkey_label_id"] = softkey_label_rid
+
+        default_keytop_layout_rid = int(reader._parse_res_id_token(tokens.get("qwerty_label_layout") or "") or 0)
+        if default_keytop_layout_rid > 0:
+            runtime_tokens["default_keytop_layout_id"] = default_keytop_layout_rid
+
+        ja_alphabet_icon_rid = int(self._discover_ja_alphabet_icon_id_fast(reader) or 0)
+        if ja_alphabet_icon_rid > 0:
+            runtime_tokens["ja_alphabet_icon_id"] = ja_alphabet_icon_rid
+
+        modified_raw["assets/gl_studio/runtime_tokens.json"] = (
+            json.dumps(runtime_tokens, indent=2, ensure_ascii=False).encode("utf-8"),
             True,
         )
 
@@ -15217,45 +15475,66 @@ class GboardPatcher:
 
             tool_root = Path(__file__).resolve().parent
             dex_dir = tool_root / "dex"
+            symbols_map_path: Optional[Path] = None
+            apktool_jar: Optional[Path] = None
+            if uses_custom_dyn or uses_studio_dex:
+                apktool_jar = self._find_apktool_jar()
+                if apktool_jar is None:
+                    raise RuntimeError(
+                        "apktool.jar not found; required for symbol resolution and DEX remapping"
+                    )
+                stock_dex_blobs = self._collect_target_dex_blobs(modified_raw, zip_entries)
+                symbols_map_path, _ = self._resolve_gboard_symbols(
+                    tool_root,
+                    [(fn, rb) for fn, rb, _ in stock_dex_blobs],
+                    apktool_jar,
+                    use_cache=True,
+                )
+                if symbols_map_path is None:
+                    raise RuntimeError("ResolveGboardSymbols did not produce a symbols.map file")
+
             if uses_custom_dyn:
                 extra_dex_path = dex_dir / "dynamic.dex"
                 if not extra_dex_path.exists():
                     smali_dir = dex_dir / "smali"
                     smali_asm = dex_dir / "SmaliAsm.java"
-                    apktool_jar = self._find_apktool_jar()
                     if smali_dir.is_dir() and smali_asm.is_file() and apktool_jar is not None:
-                        subprocess.run([shutil.which("javac") or "javac", "-cp", str(apktool_jar), str(smali_asm)], check=True)
+                        self._compile_dex_tool(dex_dir, "SmaliAsm", apktool_jar)
                         subprocess.run(
                             ["java", "-cp", f"{smali_asm.parent}{os.pathsep}{apktool_jar}", "SmaliAsm", "21", str(extra_dex_path), str(smali_dir)],
                             check=True,
                         )
                     else:
                         raise FileNotFoundError(f"CustomDynamicPrimeKeyboard requires {extra_dex_path} or {smali_dir}")
+                assert apktool_jar is not None and symbols_map_path is not None
+                dex_raw_bytes = extra_dex_path.read_bytes()
+                remapped_dyn_bytes = self._remap_dex_bytes(tool_root, dex_raw_bytes, symbols_map_path, apktool_jar)
                 next_dex = f"classes{next_dex_num}.dex"
                 next_dex_num += 1
-                dex_raw_bytes = extra_dex_path.read_bytes()
-                modified_raw[next_dex] = (dex_raw_bytes, False)
-                print(f"  ✓ Bundled dynamic DEX: {next_dex} ({len(dex_raw_bytes):,} bytes, stored uncompressed)")
+                modified_raw[next_dex] = (remapped_dyn_bytes, False)
+                print(f"  ✓ Bundled remapped dynamic DEX: {next_dex} ({len(remapped_dyn_bytes):,} bytes, stored uncompressed)")
 
             if uses_studio_dex:
+                assert apktool_jar is not None and symbols_map_path is not None
                 studio_dex_path = self._ensure_studio_dex(tool_root)
+                studio_dex_bytes = studio_dex_path.read_bytes()
+                remapped_studio_bytes = self._remap_dex_bytes(tool_root, studio_dex_bytes, symbols_map_path, apktool_jar)
                 next_dex = f"classes{next_dex_num}.dex"
                 next_dex_num += 1
-                studio_dex_bytes = studio_dex_path.read_bytes()
-                modified_raw[next_dex] = (studio_dex_bytes, False)
-                print(f"  ✓ Bundled Studio DEX: {next_dex} ({len(studio_dex_bytes):,} bytes, stored uncompressed)")
-                try:
-                    hook_res = self._build_studio_ime_hooks(tool_root, modified_raw, zip_entries)
-                    if hook_res is not None:
-                        reloc_map, hooks_bytes, hooked_cls = hook_res
-                        for dex_name, (reloc_b, is_c) in reloc_map.items():
-                            modified_raw[dex_name] = (reloc_b, is_c)
-                        hooks_dex_name = f"classes{next_dex_num}.dex"
-                        next_dex_num += 1
-                        modified_raw[hooks_dex_name] = (hooks_bytes, False)
-                        print(f"  ✓ Dynamic Gboard Subtype Mux ({', '.join(sorted(hooked_cls))}): {hooks_dex_name} ({len(hooks_bytes):,} bytes)")
-                except Exception as exc:
-                    print(f"  ⚠ Dynamic Gboard Subtype Mux skipped ({exc}); using Studio quick-switch bar")
+                modified_raw[next_dex] = (remapped_studio_bytes, False)
+                print(f"  ✓ Bundled remapped Studio DEX: {next_dex} ({len(remapped_studio_bytes):,} bytes, stored uncompressed)")
+                reloc_map, hooks_bytes, hooked_cls, _ = self._build_studio_ime_hooks(
+                    tool_root,
+                    modified_raw,
+                    zip_entries,
+                    symbols_map_path=symbols_map_path,
+                )
+                for dex_name, (reloc_b, is_c) in reloc_map.items():
+                    modified_raw[dex_name] = (reloc_b, is_c)
+                hooks_dex_name = f"classes{next_dex_num}.dex"
+                next_dex_num += 1
+                modified_raw[hooks_dex_name] = (hooks_bytes, False)
+                print(f"  ✓ Dynamic Gboard Subtype Mux ({', '.join(sorted(hooked_cls))}): {hooks_dex_name} ({len(hooks_bytes):,} bytes)")
 
             # 6. Encode staged XMLs to binary AXML (0x0003) & write unsigned.apk directly
             encoded_axmls: Dict[str, bytes] = {

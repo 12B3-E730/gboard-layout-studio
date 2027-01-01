@@ -264,6 +264,7 @@ public final class LayoutSettingsView extends LinearLayout {
         genBody.addView(ratioHdr);
 
         final SeekBar ratioBar = new SeekBar(ctx);
+        theme.styleSeekBar(ratioBar);
         ratioBar.setMax(30); // (2.00 - 0.50) / 0.05
         ratioBar.setProgress(Math.round((clampedRatio - 0.50f) / 0.05f));
         ratioBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1642,6 +1643,7 @@ public final class LayoutSettingsView extends LinearLayout {
         fontBody.addView(offHdr);
 
         final SeekBar offBar = new SeekBar(ctx);
+        theme.styleSeekBar(offBar);
         offBar.setMax(40);
         offBar.setProgress(Math.round(activeOffset) + 20);
         offBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

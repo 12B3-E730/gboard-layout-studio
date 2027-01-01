@@ -241,7 +241,7 @@ public final class StudioGuideView extends LinearLayout {
                 "ja-JP (Mozc) -> Case-insensitive match selects keyboard_studio_ja_base & CustomStudioJapanesePrimeKeyboard.",
                 "ko -> Uses native LatinPrimeKeyboard with KoreanKeyboardLayoutHandler & KoreanGestureMotionEventHandler.",
                 "zh-CN / zh-XD -> Matches 9key, wubi, zhuyin, and Pinyin handlers via split-exclusive variant checks.",
-                "Base Prime XML -> Clones matched baseIme's own first prime XML ID before falling back to 0x7f170493.",
+                "Base Prime XML -> Clones matched baseIme's own first prime XML ID before falling back to runtime_tokens.json base_prime_xml_ref (e.g. 0x7f170493).",
                 "Grid Detection -> 12key, 9key, 10key, 50keys, godan, single_vowel, wubi, zhuyin & narrow equal grids skip QWERTY bottom row."
             }
         ),
